@@ -46,3 +46,8 @@ npm test
 npm run build
 npm run start
 ```
+
+## Cloud Deployment
+
+- **Vercel:** Deployed directly via `vercel --prod --yes` (`Next.js App Router` + `/api/*` serverless functions).
+- **Render Blueprint:** Configured in [`render.yaml`](render.yaml) (`buildCommand: npm ci && npm run build`, `startCommand: npm run start`, `healthCheckPath: /api/health`) for 1-click deploy from `https://github.com/muktheswar-reddy/flood`.
