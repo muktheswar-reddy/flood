@@ -35,14 +35,18 @@ import type {
   WeatherHazardFeed,
 } from "@/schemas/logistics";
 import {
-  DRONE_CORRIDOR_KARNATAKA,
-  DRONE_RECON_KARNATAKA,
-  KARNATAKA_CENTER,
-  KARNATAKA_DEFAULT_ZOOM,
-  KarnatakaMapCanvas,
-  mapToKarnatakaCoords,
+  BENGALURU_HOMES_CENTER,
+  BENGALURU_HOMES_ZOOM,
+  DRONE_CORRIDOR_INDIA,
+  DRONE_RECON_INDIA,
+  INDIA_ALL_CENTER,
+  INDIA_ALL_ZOOM,
+  IndiaMapCanvas,
+  KARNATAKA_STATE_CENTER,
+  KARNATAKA_STATE_ZOOM,
+  mapToIndiaCoords,
   type MapDisplayMode,
-} from "./KarnatakaMapCanvas";
+} from "./IndiaMapCanvas";
 
 interface DispatchHazardMapProps {
   weatherFeeds: readonly WeatherHazardFeed[];
@@ -61,23 +65,21 @@ interface DispatchHazardMapProps {
 const GOOGLE_DEFAULT_CENTER: Coordinates = { lat: 29.72, lng: -95.28 };
 const GOOGLE_DEFAULT_ZOOM = 10;
 
-const KARNATAKA_CITY_SEARCH: ReadonlyArray<{ name: string; lat: number; lng: number }> = [
-  { name: "bengaluru", lat: 12.9716, lng: 77.5946 },
-  { name: "bangalore", lat: 12.9716, lng: 77.5946 },
-  { name: "mysuru", lat: 12.2958, lng: 76.6394 },
-  { name: "mysore", lat: 12.2958, lng: 76.6394 },
-  { name: "mangaluru", lat: 12.9141, lng: 74.856 },
-  { name: "mangalore", lat: 12.9141, lng: 74.856 },
-  { name: "hubballi", lat: 15.3647, lng: 75.124 },
-  { name: "dharwad", lat: 15.4589, lng: 75.0078 },
-  { name: "belagavi", lat: 15.8497, lng: 74.4977 },
-  { name: "kalaburagi", lat: 17.3297, lng: 76.8343 },
-  { name: "shivamogga", lat: 13.9299, lng: 75.5681 },
-  { name: "ballari", lat: 15.1394, lng: 76.9214 },
-  { name: "bidar", lat: 17.9104, lng: 77.5199 },
-  { name: "karwar", lat: 14.8185, lng: 74.1416 },
-  { name: "kodagu", lat: 12.4244, lng: 75.7382 },
-  { name: "udupi", lat: 13.3409, lng: 74.7421 },
+const INDIA_PRESETS: ReadonlyArray<{
+  id: string;
+  label: string;
+  lat: number;
+  lng: number;
+  zoom: number;
+}> = [
+  { id: "india", label: "All India", lat: INDIA_ALL_CENTER.lat, lng: INDIA_ALL_CENTER.lng, zoom: INDIA_ALL_ZOOM },
+  { id: "karnataka", label: "Karnataka", lat: KARNATAKA_STATE_CENTER.lat, lng: KARNATAKA_STATE_CENTER.lng, zoom: KARNATAKA_STATE_ZOOM },
+  { id: "bengaluru", label: "Bengaluru Homes", lat: BENGALURU_HOMES_CENTER.lat, lng: BENGALURU_HOMES_CENTER.lng, zoom: BENGALURU_HOMES_ZOOM },
+  { id: "mysuru", label: "Mysuru", lat: 12.2958, lng: 76.6394, zoom: 16.0 },
+  { id: "mangaluru", label: "Mangaluru", lat: 12.9141, lng: 74.856, zoom: 16.0 },
+  { id: "mumbai", label: "Mumbai", lat: 19.076, lng: 72.8777, zoom: 16.0 },
+  { id: "delhi", label: "New Delhi", lat: 28.6139, lng: 77.209, zoom: 16.0 },
+  { id: "hyderabad", label: "Hyderabad", lat: 17.385, lng: 78.4867, zoom: 16.0 },
 ];
 
 function getPolygonCentroid(coords: readonly Coordinates[]): Coordinates {
@@ -159,8 +161,9 @@ interface SelectedMapEntity {
 }
 
 /**
- * Interactive Dispatch & Hazard Map with a real default Karnataka map (Streets,
- * Satellite, Terrain, Traffic, pan & zoom) and optional Google Maps Platform upgrade.
+ * Interactive Dispatch & Hazard Map featuring a real street/home-detail India map
+ * (Streets, Satellite, Terrain, live India geocoding, zoom 4.2x–18.5x) plus
+ * optional Google Maps Platform upgrade.
  */
 export function DispatchHazardMap({
   weatherFeeds,
@@ -199,8 +202,10 @@ export function DispatchHazardMap({
   const [mapMode, setMapMode] = useState<MapDisplayMode>("roadmap");
   const [liveTraffic, setLiveTraffic] = useState(true);
   const [streetViewActive, setStreetViewActive] = useState(false);
-  const [kaCenter, setKaCenter] = useState<Coordinates>(KARNATAKA_CENTER);
-  const [kaZoom, setKaZoom] = useState<number>(KARNATAKA_DEFAULT_ZOOM);
+  const [indiaCenter, setIndiaCenter] = useState<Coordinates>(BENGALURU_HOMES_CENTER);
+  const [indiaZoom, setIndiaZoom] = useState<number>(BENGALURU_HOMES_ZOOM);
+  const [activePresetId, setActivePresetId] = useState<string>("bengaluru");
+  const [isSearchingPlace, setIsSearchingPlace] = useState(false);
   const [showHazards, setShowHazards] = useState(true);
   const [showSuppliers, setShowSuppliers] = useState(true);
   const [showVehicles, setShowVehicles] = useState(true);
@@ -227,7 +232,7 @@ export function DispatchHazardMap({
         const libs = await loadGoogleMapsLibraries(mapsApiKey, () => {
           if (!cancelled) {
             setGoogleAuthError(
-              "Google Maps API key authentication failed. Showing default Karnataka map.",
+              "Google Maps API key authentication failed. Showing default India map.",
             );
             setLoadedForKey(null);
           }
@@ -273,7 +278,7 @@ export function DispatchHazardMap({
       } catch {
         if (!cancelled) {
           setGoogleAuthError(
-            "Unable to load Google Maps Platform script. Showing default Karnataka map.",
+            "Unable to load Google Maps Platform script. Showing default India map.",
           );
           setLoadedForKey(null);
         }
@@ -372,13 +377,14 @@ export function DispatchHazardMap({
           pin.className =
             "rounded border border-white bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-md cursor-pointer";
           pin.textContent = `! ${closure.name.slice(0, 18)}`;
-          const marker = new libs.markerLib.AdvancedMarkerElement({
-            map,
-            position: closure.coordinates,
-            title: `Roadblock: ${closure.name}`,
-            content: pin,
-          });
-          nextMarkers.push(marker);
+          nextMarkers.push(
+            new libs.markerLib.AdvancedMarkerElement({
+              map,
+              position: closure.coordinates,
+              title: `Roadblock: ${closure.name}`,
+              content: pin,
+            }),
+          );
         }
       }
     }
@@ -475,7 +481,7 @@ export function DispatchHazardMap({
     if (droneReconActive) {
       nextPolylines.push(
         new libs.mapsLib.Polyline({
-          path: [...DRONE_CORRIDOR_KARNATAKA],
+          path: [...DRONE_CORRIDOR_INDIA],
           geodesic: true,
           strokeOpacity: 0,
           icons: [
@@ -502,7 +508,7 @@ export function DispatchHazardMap({
       nextMarkers.push(
         new libs.markerLib.AdvancedMarkerElement({
           map,
-          position: DRONE_RECON_KARNATAKA,
+          position: DRONE_RECON_INDIA,
           title: "DRONE-01 RECON (ALT 120m / FLIR ACTIVE)",
           content: dronePin,
         }),
@@ -560,10 +566,23 @@ export function DispatchHazardMap({
   const searchLower = mapSearch.trim().toLowerCase();
 
   function panDefaultMap(coord: Coordinates, targetZoom?: number): void {
-    const mapped = mapToKarnatakaCoords(coord);
-    setKaCenter(mapped);
+    const mapped = mapToIndiaCoords(coord);
+    setIndiaCenter(mapped);
     if (targetZoom !== undefined) {
-      setKaZoom(targetZoom);
+      setIndiaZoom(targetZoom);
+    }
+    setActivePresetId("");
+  }
+
+  function applyIndiaPreset(preset: (typeof INDIA_PRESETS)[number]): void {
+    setActivePresetId(preset.id);
+    setCustomPinCoord(null);
+    if (usingGoogleMapsLive && mapInstanceRef.current) {
+      mapInstanceRef.current.panTo({ lat: preset.lat, lng: preset.lng });
+      mapInstanceRef.current.setZoom(Math.round(preset.zoom));
+    } else {
+      setIndiaCenter({ lat: preset.lat, lng: preset.lng });
+      setIndiaZoom(preset.zoom);
     }
   }
 
@@ -572,7 +591,7 @@ export function DispatchHazardMap({
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       mapInstanceRef.current.panTo(center);
     } else {
-      panDefaultMap(center);
+      panDefaultMap(center, 15.6);
     }
     const freshness = evaluateFreshness(feed.timestamp, feed.confidenceScore);
     setSelectedEntity({
@@ -585,7 +604,7 @@ export function DispatchHazardMap({
 
   function selectClosureEntity(closure: RoadClosure & { hazardTitle: string }): void {
     if (!usingGoogleMapsLive) {
-      panDefaultMap(closure.coordinates);
+      panDefaultMap(closure.coordinates, 16.0);
     }
     setSelectedEntity({
       kind: "HAZARD",
@@ -599,7 +618,7 @@ export function DispatchHazardMap({
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       mapInstanceRef.current.panTo(sup.coordinates);
     } else {
-      panDefaultMap(sup.coordinates);
+      panDefaultMap(sup.coordinates, 16.0);
     }
     setSelectedEntity({
       kind: "SUPPLIER",
@@ -613,7 +632,7 @@ export function DispatchHazardMap({
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       mapInstanceRef.current.panTo(veh.coordinates);
     } else {
-      panDefaultMap(veh.coordinates);
+      panDefaultMap(veh.coordinates, 16.0);
     }
     setSelectedEntity({
       kind: "VEHICLE",
@@ -630,7 +649,7 @@ export function DispatchHazardMap({
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       mapInstanceRef.current.panTo(req.destination);
     } else {
-      panDefaultMap(req.destination);
+      panDefaultMap(req.destination, 15.8);
     }
     setSelectedEntity({
       kind: "REQUEST",
@@ -643,18 +662,18 @@ export function DispatchHazardMap({
   function handleZoomIn(): void {
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       const curr = mapInstanceRef.current.getZoom() ?? GOOGLE_DEFAULT_ZOOM;
-      mapInstanceRef.current.setZoom(Math.min(17, curr + 1));
+      mapInstanceRef.current.setZoom(Math.min(18, curr + 1));
     } else {
-      setKaZoom((z) => Math.min(13, Math.round((z + 0.7) * 100) / 100));
+      setIndiaZoom((z) => Math.min(18.5, Math.round((z + 1.1) * 100) / 100));
     }
   }
 
   function handleZoomOut(): void {
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       const curr = mapInstanceRef.current.getZoom() ?? GOOGLE_DEFAULT_ZOOM;
-      mapInstanceRef.current.setZoom(Math.max(5, curr - 1));
+      mapInstanceRef.current.setZoom(Math.max(4, curr - 1));
     } else {
-      setKaZoom((z) => Math.max(5.5, Math.round((z - 0.7) * 100) / 100));
+      setIndiaZoom((z) => Math.max(4.2, Math.round((z - 1.1) * 100) / 100));
     }
   }
 
@@ -665,8 +684,9 @@ export function DispatchHazardMap({
       mapInstanceRef.current.setZoom(GOOGLE_DEFAULT_ZOOM);
       mapInstanceRef.current.getStreetView().setVisible(false);
     } else {
-      setKaCenter(KARNATAKA_CENTER);
-      setKaZoom(KARNATAKA_DEFAULT_ZOOM);
+      setIndiaCenter(BENGALURU_HOMES_CENTER);
+      setIndiaZoom(BENGALURU_HOMES_ZOOM);
+      setActivePresetId("bengaluru");
     }
   }
 
@@ -685,11 +705,11 @@ export function DispatchHazardMap({
     setStreetViewActive(nextVisible);
   }
 
-  function locateMatchingNodeOrCoords(rawValue: string, jumpZoom: boolean): void {
+  function locateMatchingNodeOrCoords(rawValue: string, jumpZoom: boolean): boolean {
     const trimmed = rawValue.trim();
     if (!trimmed) {
       setCustomPinCoord(null);
-      return;
+      return false;
     }
 
     const parsedCoords = parseLatLngSearch(trimmed);
@@ -697,9 +717,9 @@ export function DispatchHazardMap({
       setCustomPinCoord(parsedCoords);
       if (usingGoogleMapsLive && mapInstanceRef.current) {
         mapInstanceRef.current.panTo(parsedCoords);
-        if (jumpZoom) mapInstanceRef.current.setZoom(13);
+        if (jumpZoom) mapInstanceRef.current.setZoom(16);
       } else {
-        panDefaultMap(parsedCoords, jumpZoom ? 9.5 : undefined);
+        panDefaultMap(parsedCoords, jumpZoom ? 16.5 : undefined);
       }
       setSelectedEntity({
         kind: "COORDINATE",
@@ -707,24 +727,17 @@ export function DispatchHazardMap({
         subtitle: "Direct GPS Focus Target",
         details: "Centered map view on specified coordinates.",
       });
-      return;
+      return true;
     }
 
     setCustomPinCoord(null);
     const q = trimmed.toLowerCase();
 
-    const matchedCity = KARNATAKA_CITY_SEARCH.find((c) => c.name.includes(q));
-    if (matchedCity && !usingGoogleMapsLive) {
-      setCustomPinCoord({ lat: matchedCity.lat, lng: matchedCity.lng });
-      setKaCenter({ lat: matchedCity.lat, lng: matchedCity.lng });
-      if (jumpZoom) setKaZoom(9.5);
-      setSelectedEntity({
-        kind: "COORDINATE",
-        title: `${matchedCity.name.charAt(0).toUpperCase()}${matchedCity.name.slice(1)}, Karnataka`,
-        subtitle: `${matchedCity.lat.toFixed(4)}° N, ${matchedCity.lng.toFixed(4)}° E`,
-        details: "Centered Karnataka emergency logistics view on city.",
-      });
-      return;
+    const matchedPreset = INDIA_PRESETS.find((p) => p.label.toLowerCase().includes(q));
+    if (matchedPreset && !usingGoogleMapsLive) {
+      applyIndiaPreset(matchedPreset);
+      setCustomPinCoord({ lat: matchedPreset.lat, lng: matchedPreset.lng });
+      return true;
     }
 
     const matchedReq = requests.find((r) =>
@@ -735,11 +748,11 @@ export function DispatchHazardMap({
     if (matchedReq) {
       selectRequestEntity(matchedReq.id);
       if (usingGoogleMapsLive && mapInstanceRef.current && jumpZoom) {
-        mapInstanceRef.current.setZoom(13);
+        mapInstanceRef.current.setZoom(15);
       } else if (!usingGoogleMapsLive && jumpZoom) {
-        setKaZoom(8.6);
+        setIndiaZoom(16.2);
       }
-      return;
+      return true;
     }
 
     const matchedSup = suppliers.find((s) =>
@@ -748,11 +761,11 @@ export function DispatchHazardMap({
     if (matchedSup) {
       selectSupplierEntity(matchedSup);
       if (usingGoogleMapsLive && mapInstanceRef.current && jumpZoom) {
-        mapInstanceRef.current.setZoom(13);
+        mapInstanceRef.current.setZoom(15);
       } else if (!usingGoogleMapsLive && jumpZoom) {
-        setKaZoom(8.6);
+        setIndiaZoom(16.2);
       }
-      return;
+      return true;
     }
 
     const matchedVeh = vehicles.find((v) =>
@@ -761,10 +774,53 @@ export function DispatchHazardMap({
     if (matchedVeh) {
       selectVehicleEntity(matchedVeh);
       if (usingGoogleMapsLive && mapInstanceRef.current && jumpZoom) {
-        mapInstanceRef.current.setZoom(13);
+        mapInstanceRef.current.setZoom(15);
       } else if (!usingGoogleMapsLive && jumpZoom) {
-        setKaZoom(8.6);
+        setIndiaZoom(16.2);
       }
+      return true;
+    }
+
+    return false;
+  }
+
+  async function handleSearchSubmit(e: React.FormEvent<HTMLFormElement>): Promise<void> {
+    e.preventDefault();
+    const matchedLocally = locateMatchingNodeOrCoords(mapSearch, true);
+    const query = mapSearch.trim();
+    if (matchedLocally || !query || usingGoogleMapsLive) return;
+
+    setIsSearchingPlace(true);
+    try {
+      const url = `https://nominatim.openstreetmap.org/search?format=json&countrycodes=in&limit=1&q=${encodeURIComponent(query)}`;
+      const res = await fetch(url);
+      if (!res.ok) return;
+      const results = (await res.json()) as Array<{
+        lat: string;
+        lon: string;
+        display_name: string;
+      }>;
+      const first = results[0];
+      if (!first) return;
+      const lat = Number(first.lat);
+      const lng = Number(first.lon);
+      if (!Number.isFinite(lat) || !Number.isFinite(lng)) return;
+
+      const target = { lat, lng };
+      setCustomPinCoord(target);
+      setIndiaCenter(target);
+      setIndiaZoom(16.4);
+      setActivePresetId("");
+      setSelectedEntity({
+        kind: "COORDINATE",
+        title: first.display_name.split(",")[0] ?? query,
+        subtitle: `${lat.toFixed(4)}° N, ${lng.toFixed(4)}° E`,
+        details: first.display_name,
+      });
+    } catch {
+      // Ignore network errors cleanly
+    } finally {
+      setIsSearchingPlace(false);
     }
   }
 
@@ -782,7 +838,7 @@ export function DispatchHazardMap({
           <p className="text-xs text-slate-500">
             {usingGoogleMapsLive
               ? "Google Maps Live · Drag to pan or click any pin"
-              : "Karnataka Regional Map · Drag to pan or click any pin"}
+              : "India Real Street & Satellite Map · Scroll or double-click to see homes"}
           </p>
         </div>
 
@@ -795,7 +851,7 @@ export function DispatchHazardMap({
         >
           {usingGoogleMapsLive && googleMapReady
             ? "Google Maps Live"
-            : "Karnataka · Live Map"}
+            : "India · Live Map"}
         </span>
       </div>
 
@@ -808,8 +864,32 @@ export function DispatchHazardMap({
         </p>
       )}
 
+      {/* India & City Quick-Jump Bar */}
+      {!usingGoogleMapsLive && (
+        <div
+          className="mt-2.5 flex flex-wrap items-center gap-1.5"
+          role="group"
+          aria-label="Quick jump to India regions and cities"
+        >
+          {INDIA_PRESETS.map((preset) => (
+            <button
+              key={preset.id}
+              type="button"
+              onClick={() => applyIndiaPreset(preset)}
+              className={`rounded-lg border px-2.5 py-1 text-[11px] font-semibold transition ${
+                activePresetId === preset.id
+                  ? "border-sky-300 bg-sky-50 text-sky-800"
+                  : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+              }`}
+            >
+              {preset.label}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* Single Tidy Mode & Layer Toolbar */}
-      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
+      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
         <div
           className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1"
           role="group"
@@ -826,7 +906,7 @@ export function DispatchHazardMap({
             }`}
           >
             <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-            Streets
+            Streets &amp; Homes
           </button>
           <button
             type="button"
@@ -941,11 +1021,8 @@ export function DispatchHazardMap({
         <form
           role="search"
           aria-label="Search map nodes or coordinates"
-          onSubmit={(e) => {
-            e.preventDefault();
-            locateMatchingNodeOrCoords(mapSearch, true);
-          }}
-          className="absolute top-3 left-3 z-10 flex w-60 max-w-[calc(100%-6rem)] items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2.5 py-1 shadow-md backdrop-blur-md"
+          onSubmit={(e) => void handleSearchSubmit(e)}
+          className="absolute top-3 left-3 z-10 flex w-64 max-w-[calc(100%-6rem)] items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2.5 py-1 shadow-md backdrop-blur-md"
         >
           <label htmlFor={mapSearchId} className="sr-only">
             Search node or coordinates
@@ -958,13 +1035,14 @@ export function DispatchHazardMap({
               setMapSearch(e.target.value);
               locateMatchingNodeOrCoords(e.target.value, false);
             }}
-            placeholder="Search Bengaluru, hub, or lat, lng..."
+            placeholder="Search any street, city in India..."
             className="w-full bg-transparent px-1 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
           />
           <button
             type="submit"
+            disabled={isSearchingPlace}
             aria-label="Locate node or coordinates on map"
-            className="rounded-lg bg-sky-600 p-1.5 text-white hover:bg-sky-700"
+            className="rounded-lg bg-sky-600 p-1.5 text-white hover:bg-sky-700 disabled:opacity-60"
           >
             <Search className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
@@ -1094,7 +1172,7 @@ export function DispatchHazardMap({
           </button>
         </div>
 
-        {/* Map Canvas: Google Maps when key present, Real Karnataka Map by default */}
+        {/* Map Canvas: Google Maps when key present, Real India Map by default */}
         {usingGoogleMapsLive ? (
           <div
             ref={mapContainerRef}
@@ -1103,11 +1181,17 @@ export function DispatchHazardMap({
             aria-label="Google Maps daylight live hazard and dispatch canvas"
           />
         ) : (
-          <KarnatakaMapCanvas
-            center={kaCenter}
-            zoom={kaZoom}
-            onCenterChange={setKaCenter}
-            onZoomChange={setKaZoom}
+          <IndiaMapCanvas
+            center={indiaCenter}
+            zoom={indiaZoom}
+            onCenterChange={(c) => {
+              setIndiaCenter(c);
+              setActivePresetId("");
+            }}
+            onZoomChange={(z) => {
+              setIndiaZoom(z);
+              setActivePresetId("");
+            }}
             mapMode={mapMode}
             liveTraffic={liveTraffic}
             showHazards={showHazards}

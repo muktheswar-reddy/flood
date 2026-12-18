@@ -12,8 +12,12 @@ import type {
 
 export type MapDisplayMode = "hybrid" | "roadmap" | "terrain";
 
-export const KARNATAKA_CENTER: Coordinates = { lat: 14.95, lng: 76.15 };
-export const KARNATAKA_DEFAULT_ZOOM = 6.7;
+export const INDIA_ALL_CENTER: Coordinates = { lat: 21.8, lng: 79.0 };
+export const INDIA_ALL_ZOOM = 4.6;
+export const KARNATAKA_STATE_CENTER: Coordinates = { lat: 14.95, lng: 76.15 };
+export const KARNATAKA_STATE_ZOOM = 6.7;
+export const BENGALURU_HOMES_CENTER: Coordinates = { lat: 12.9716, lng: 77.5946 };
+export const BENGALURU_HOMES_ZOOM = 15.2;
 
 const SOURCE_BOUNDS = {
   minLat: 29.32,
@@ -22,15 +26,15 @@ const SOURCE_BOUNDS = {
   maxLng: -94.78,
 } as const;
 
-const KARNATAKA_OP_BOUNDS = {
-  minLat: 12.35,
-  maxLat: 16.85,
-  minLng: 74.85,
-  maxLng: 77.45,
+const BENGALURU_SECTOR_BOUNDS = {
+  minLat: 12.9615,
+  maxLat: 12.9825,
+  minLng: 77.5835,
+  maxLng: 77.6065,
 } as const;
 
-/** Authentic Karnataka state geographic outline (lat, lng) */
-export const KARNATAKA_STATE_BOUNDARY: readonly Coordinates[] = [
+/** Authentic Karnataka state geographic outline shown cleanly when zoomed at state/country scale */
+const KARNATAKA_STATE_BOUNDARY: readonly Coordinates[] = [
   { lat: 14.92, lng: 74.08 },
   { lat: 15.42, lng: 74.34 },
   { lat: 15.86, lng: 74.22 },
@@ -64,63 +68,44 @@ export const KARNATAKA_STATE_BOUNDARY: readonly Coordinates[] = [
   { lat: 14.82, lng: 74.12 },
 ];
 
-const KARNATAKA_CITIES: ReadonlyArray<{ name: string; lat: number; lng: number; tier: 1 | 2 }> = [
-  { name: "Bengaluru", lat: 12.9716, lng: 77.5946, tier: 1 },
-  { name: "Mysuru", lat: 12.2958, lng: 76.6394, tier: 1 },
-  { name: "Mangaluru", lat: 12.9141, lng: 74.856, tier: 1 },
-  { name: "Hubballi", lat: 15.3647, lng: 75.124, tier: 1 },
-  { name: "Belagavi", lat: 15.8497, lng: 74.4977, tier: 1 },
-  { lat: 17.3297, lng: 76.8343, name: "Kalaburagi", tier: 1 },
-  { name: "Shivamogga", lat: 13.9299, lng: 75.5681, tier: 2 },
-  { name: "Ballari", lat: 15.1394, lng: 76.9214, tier: 2 },
-  { name: "Bidar", lat: 17.9104, lng: 77.5199, tier: 2 },
-  { name: "Karwar", lat: 14.8185, lng: 74.1416, tier: 2 },
+export const DRONE_RECON_INDIA: Coordinates = { lat: 12.9742, lng: 77.596 };
+export const DRONE_CORRIDOR_INDIA: readonly Coordinates[] = [
+  { lat: 12.979, lng: 77.588 },
+  DRONE_RECON_INDIA,
+  { lat: 12.976, lng: 77.603 },
+  { lat: 12.966, lng: 77.594 },
 ];
 
-const KARNATAKA_HIGHWAYS: ReadonlyArray<readonly Coordinates[]> = [
-  // NH-48: Bengaluru - Tumakuru - Chitradurga - Davanagere - Hubballi - Belagavi
+const TRAFFIC_CORRIDORS_INDIA: ReadonlyArray<readonly Coordinates[]> = [
   [
-    { lat: 12.9716, lng: 77.5946 },
-    { lat: 13.3379, lng: 77.1173 },
-    { lat: 14.2251, lng: 76.398 },
-    { lat: 14.4644, lng: 75.9218 },
-    { lat: 15.3647, lng: 75.124 },
-    { lat: 15.8497, lng: 74.4977 },
+    { lat: 12.976, lng: 77.584 },
+    { lat: 12.9756, lng: 77.5946 },
+    { lat: 12.9745, lng: 77.605 },
   ],
-  // NH-75: Bengaluru - Hassan - Mangaluru
   [
+    { lat: 12.982, lng: 77.5935 },
     { lat: 12.9716, lng: 77.5946 },
-    { lat: 13.0033, lng: 76.1004 },
-    { lat: 12.9141, lng: 74.856 },
+    { lat: 12.962, lng: 77.5955 },
   ],
-  // Mysuru - Bengaluru Expressway
-  [
-    { lat: 12.2958, lng: 76.6394 },
-    { lat: 12.9716, lng: 77.5946 },
-  ],
-];
-
-export const DRONE_RECON_KARNATAKA: Coordinates = { lat: 14.85, lng: 75.65 };
-export const DRONE_CORRIDOR_KARNATAKA: readonly Coordinates[] = [
-  { lat: 15.65, lng: 74.95 },
-  DRONE_RECON_KARNATAKA,
-  { lat: 14.55, lng: 76.45 },
-  { lat: 13.65, lng: 75.55 },
 ];
 
 /**
- * Projects operational coordinates into Karnataka when they come from the default seed bounding box,
- * or keeps coordinates as-is if already located within Karnataka.
+ * Projects operational seed coordinates smoothly into the real Bengaluru/India street sector
+ * while keeping coordinates already inside India untouched.
  */
-export function mapToKarnatakaCoords(coord: Coordinates): Coordinates {
-  if (coord.lat >= 10.5 && coord.lat <= 19.5 && coord.lng >= 73.0 && coord.lng <= 79.5) {
+export function mapToIndiaCoords(coord: Coordinates): Coordinates {
+  if (coord.lat >= 6.0 && coord.lat <= 37.5 && coord.lng >= 68.0 && coord.lng <= 97.5) {
     return coord;
   }
   const rx = (coord.lng - SOURCE_BOUNDS.minLng) / (SOURCE_BOUNDS.maxLng - SOURCE_BOUNDS.minLng);
   const ry = (coord.lat - SOURCE_BOUNDS.minLat) / (SOURCE_BOUNDS.maxLat - SOURCE_BOUNDS.minLat);
   return {
-    lat: KARNATAKA_OP_BOUNDS.minLat + ry * (KARNATAKA_OP_BOUNDS.maxLat - KARNATAKA_OP_BOUNDS.minLat),
-    lng: KARNATAKA_OP_BOUNDS.minLng + rx * (KARNATAKA_OP_BOUNDS.maxLng - KARNATAKA_OP_BOUNDS.minLng),
+    lat:
+      BENGALURU_SECTOR_BOUNDS.minLat +
+      ry * (BENGALURU_SECTOR_BOUNDS.maxLat - BENGALURU_SECTOR_BOUNDS.minLat),
+    lng:
+      BENGALURU_SECTOR_BOUNDS.minLng +
+      rx * (BENGALURU_SECTOR_BOUNDS.maxLng - BENGALURU_SECTOR_BOUNDS.minLng),
   };
 }
 
@@ -141,7 +126,13 @@ function normToLatLng(nx: number, ny: number): Coordinates {
   };
 }
 
-function getTileUrl(mode: MapDisplayMode, z: number, x: number, y: number, labelsOnly: boolean): string {
+function getTileUrl(
+  mode: MapDisplayMode,
+  z: number,
+  x: number,
+  y: number,
+  labelsOnly: boolean,
+): string {
   const subs = ["a", "b", "c", "d"];
   const sub = subs[(x + y) % subs.length] ?? "a";
 
@@ -154,7 +145,17 @@ function getTileUrl(mode: MapDisplayMode, z: number, x: number, y: number, label
   if (mode === "terrain") {
     return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Topo_Map/MapServer/tile/${z}/${y}/${x}`;
   }
-  return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`;
+  // OpenStreetMap Standard renders authentic houses, building footprints, lanes, and parks across India
+  return `https://tile.openstreetmap.org/${z}/${x}/${y}.png`;
+}
+
+function getFallbackTileUrl(mode: MapDisplayMode, z: number, x: number, y: number): string {
+  const subs = ["a", "b", "c", "d"];
+  const sub = subs[(x + y) % subs.length] ?? "a";
+  if (mode === "roadmap") {
+    return `https://${sub}.basemaps.cartocdn.com/rastertiles/voyager/${z}/${x}/${y}.png`;
+  }
+  return `https://server.arcgisonline.com/ArcGIS/rest/services/World_Street_Map/MapServer/tile/${z}/${y}/${x}`;
 }
 
 function shortVehicleCode(callsign: string): string {
@@ -165,7 +166,7 @@ function shortVehicleCode(callsign: string): string {
   return callsign.slice(0, 6);
 }
 
-interface KarnatakaMapCanvasProps {
+interface IndiaMapCanvasProps {
   center: Coordinates;
   zoom: number;
   onCenterChange: (next: Coordinates) => void;
@@ -193,11 +194,10 @@ interface KarnatakaMapCanvasProps {
 }
 
 /**
- * Interactive Web Mercator Slippy-Tile & Geographic Vector Map of Karnataka.
- * Renders real CARTO Voyager / Esri Satellite / Esri Terrain tiles with crisp
- * Karnataka state border, highway traffic corridors, and clickable logistics overlays.
+ * Interactive Web Mercator Slippy-Tile Map of India supporting zoom 4.2 (All India)
+ * through zoom 18.5 (individual houses, building footprints, lanes & satellite rooftops).
  */
-export function KarnatakaMapCanvas({
+export function IndiaMapCanvas({
   center,
   zoom,
   onCenterChange,
@@ -222,7 +222,7 @@ export function KarnatakaMapCanvas({
   onSelectSupplier,
   onSelectVehicle,
   onSelectRequest,
-}: KarnatakaMapCanvasProps): React.ReactElement {
+}: IndiaMapCanvasProps): React.ReactElement {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [size, setSize] = useState({ width: 640, height: 520 });
   const [dragging, setDragging] = useState(false);
@@ -268,7 +268,7 @@ export function KarnatakaMapCanvas({
       .join(" ");
 
   const tiles = useMemo(() => {
-    const tileZoom = Math.min(17, Math.max(5, Math.floor(zoom)));
+    const tileZoom = Math.min(18, Math.max(4, Math.floor(zoom)));
     const tileCount = Math.pow(2, tileZoom);
     const tilePx = 256 * Math.pow(2, zoom - tileZoom);
 
@@ -330,8 +330,8 @@ export function KarnatakaMapCanvas({
     const sn = latLngToNorm(start.startCenter.lat, start.startCenter.lng);
     const next = normToLatLng(sn.nx - dx / worldPx, sn.ny - dy / worldPx);
     onCenterChange({
-      lat: Math.max(9.5, Math.min(20.5, next.lat)),
-      lng: Math.max(71.5, Math.min(81.5, next.lng)),
+      lat: Math.max(4.5, Math.min(39.0, next.lat)),
+      lng: Math.max(64.0, Math.min(99.5, next.lng)),
     });
   }
 
@@ -341,29 +341,68 @@ export function KarnatakaMapCanvas({
   }
 
   function handleWheel(e: React.WheelEvent<HTMLDivElement>): void {
-    if (!e.ctrlKey && !e.metaKey && Math.abs(e.deltaY) < 4) return;
-    const delta = e.deltaY < 0 ? 0.35 : -0.35;
-    onZoomChange(Math.max(5.5, Math.min(13, Math.round((zoom + delta) * 100) / 100)));
+    const delta = e.deltaY < 0 ? 0.55 : -0.55;
+    const nextZoom = Math.max(4.2, Math.min(18.5, Math.round((zoom + delta) * 100) / 100));
+    if (nextZoom === zoom) return;
+
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const offsetX = e.clientX - rect.left - size.width / 2;
+      const offsetY = e.clientY - rect.top - size.height / 2;
+      const nextWorldPx = 256 * Math.pow(2, nextZoom);
+      const pointerNx = centerNorm.nx + offsetX / worldPx;
+      const pointerNy = centerNorm.ny + offsetY / worldPx;
+      const nextCenter = normToLatLng(
+        pointerNx - offsetX / nextWorldPx,
+        pointerNy - offsetY / nextWorldPx,
+      );
+      onCenterChange({
+        lat: Math.max(4.5, Math.min(39.0, nextCenter.lat)),
+        lng: Math.max(64.0, Math.min(99.5, nextCenter.lng)),
+      });
+    }
+    onZoomChange(nextZoom);
   }
 
-  const karnatakaPts = toPolylinePoints(KARNATAKA_STATE_BOUNDARY);
+  function handleDoubleClick(e: React.MouseEvent<HTMLDivElement>): void {
+    if ((e.target as HTMLElement).closest("[data-map-interactive='true']")) {
+      return;
+    }
+    const nextZoom = Math.min(18.5, Math.round((zoom + 1.4) * 100) / 100);
+    const rect = containerRef.current?.getBoundingClientRect();
+    if (rect) {
+      const offsetX = e.clientX - rect.left - size.width / 2;
+      const offsetY = e.clientY - rect.top - size.height / 2;
+      const pointerNorm = normToLatLng(
+        centerNorm.nx + offsetX / worldPx,
+        centerNorm.ny + offsetY / worldPx,
+      );
+      onCenterChange(pointerNorm);
+    }
+    onZoomChange(nextZoom);
+  }
+
   const isSatellite = mapMode === "hybrid";
+  const showKarnatakaBorder = zoom >= 5.2 && zoom <= 9.2;
+  const zoomDetailLabel =
+    zoom >= 15.5 ? "Homes & Buildings" : zoom >= 12 ? "City Streets" : zoom >= 6.2 ? "State View" : "All India";
 
   return (
     <div
       ref={containerRef}
       role="region"
-      aria-label="Interactive Karnataka disaster logistics map"
+      aria-label="Interactive India live street, home, and satellite map"
       onPointerDown={handlePointerDown}
       onPointerMove={handlePointerMove}
       onPointerUp={handlePointerUp}
       onPointerLeave={handlePointerUp}
       onWheel={handleWheel}
+      onDoubleClick={handleDoubleClick}
       className={`relative h-[520px] min-h-[480px] w-full overflow-hidden select-none ${
-        isSatellite ? "bg-slate-800" : "bg-[#e8eff5]"
+        isSatellite ? "bg-slate-800" : "bg-[#f2efe9]"
       } ${dragging ? "cursor-grabbing" : "cursor-grab"}`}
     >
-      {/* Base Slippy Map Tiles (CARTO Voyager / Esri Satellite / Esri Topo) */}
+      {/* Real Slippy Map Tiles (OSM Homes & Streets / Esri Satellite / Esri Terrain) */}
       <div className="pointer-events-none absolute inset-0" aria-hidden="true">
         {tiles.map((t) => (
           <img
@@ -372,6 +411,12 @@ export function KarnatakaMapCanvas({
             alt=""
             draggable={false}
             loading="eager"
+            onError={(ev) => {
+              const img = ev.currentTarget;
+              if (img.dataset.fallbackApplied === "true") return;
+              img.dataset.fallbackApplied = "true";
+              img.src = getFallbackTileUrl(mapMode, t.z, t.x, t.y);
+            }}
             style={{
               position: "absolute",
               left: `${t.left}px`,
@@ -409,7 +454,7 @@ export function KarnatakaMapCanvas({
       >
         <defs>
           <marker
-            id="ka-detour-arrow"
+            id="in-detour-arrow"
             viewBox="0 0 10 10"
             refX="7"
             refY="5"
@@ -421,50 +466,38 @@ export function KarnatakaMapCanvas({
           </marker>
         </defs>
 
-        {/* Crisp Karnataka State Boundary Silhouette */}
-        <polygon
-          points={karnatakaPts}
-          fill={isSatellite ? "rgba(14, 165, 233, 0.05)" : "rgba(14, 165, 233, 0.06)"}
-          stroke={isSatellite ? "#38bdf8" : "#0284c7"}
-          strokeOpacity="0.85"
-          strokeWidth="2.4"
-          strokeLinejoin="round"
-        />
+        {/* Subtle Karnataka Border Highlight at State/Regional Zoom */}
+        {showKarnatakaBorder && (
+          <polygon
+            points={toPolylinePoints(KARNATAKA_STATE_BOUNDARY)}
+            fill="rgba(14, 165, 233, 0.05)"
+            stroke={isSatellite ? "#38bdf8" : "#0284c7"}
+            strokeOpacity="0.85"
+            strokeWidth="2.2"
+            strokeLinejoin="round"
+          />
+        )}
 
-        {/* Karnataka Major Relief Highways (Live Traffic Layer) */}
+        {/* Active City Traffic Corridors */}
         {liveTraffic &&
-          KARNATAKA_HIGHWAYS.map((corridor, idx) => (
+          zoom >= 12.5 &&
+          TRAFFIC_CORRIDORS_INDIA.map((corridor, idx) => (
             <polyline
-              key={`nh-${idx}`}
+              key={`trf-${idx}`}
               points={toPolylinePoints(corridor)}
               fill="none"
               stroke="#10b981"
-              strokeOpacity="0.6"
-              strokeWidth="2.5"
+              strokeOpacity="0.65"
+              strokeWidth="3"
               strokeLinecap="round"
               strokeLinejoin="round"
             />
           ))}
 
-        {/* Major Karnataka City Reference Dots (when tiles are still loading or low zoom) */}
-        {KARNATAKA_CITIES.map((city) => {
-          if (city.tier === 2 && zoom < 6.8) return null;
-          const pt = project(city);
-          return (
-            <g key={city.name} transform={`translate(${pt.x}, ${pt.y})`} pointerEvents="none">
-              <circle
-                r={city.tier === 1 ? 3 : 2.2}
-                fill={isSatellite ? "#ffffff" : "#334155"}
-                fillOpacity="0.7"
-              />
-            </g>
-          );
-        })}
-
         {/* Weather & Flood Hazard Zones */}
         {showHazards &&
           weatherFeeds.map((feed) => {
-            const mappedPoly = feed.polygon.map(mapToKarnatakaCoords);
+            const mappedPoly = feed.polygon.map(mapToIndiaCoords);
             const pts = toPolylinePoints(mappedPoly);
             const first = mappedPoly[0];
             const labelPos = first ? project(first) : { x: 140, y: 140 };
@@ -478,30 +511,34 @@ export function KarnatakaMapCanvas({
               >
                 <polygon
                   points={pts}
-                  fill={isCritical ? "rgba(225, 29, 72, 0.22)" : "rgba(217, 119, 6, 0.2)"}
+                  fill={isCritical ? "rgba(225, 29, 72, 0.18)" : "rgba(217, 119, 6, 0.18)"}
                   stroke={isCritical ? "#e11d48" : "#d97706"}
-                  strokeWidth="2.2"
+                  strokeWidth="2"
                   strokeDasharray={feed.confidenceScore < 0.75 ? "6 4" : undefined}
                 />
-                <rect
-                  x={labelPos.x + 4}
-                  y={labelPos.y + 4}
-                  width="76"
-                  height="16"
-                  rx="4"
-                  fill="rgba(255,255,255,0.94)"
-                  stroke={isCritical ? "#fda4af" : "#fcd34d"}
-                  strokeWidth="1"
-                />
-                <text
-                  x={labelPos.x + 9}
-                  y={labelPos.y + 15}
-                  fill={isCritical ? "#9f1239" : "#92400e"}
-                  fontSize="8.5"
-                  fontWeight="700"
-                >
-                  {feed.id}
-                </text>
+                {zoom >= 12 && (
+                  <>
+                    <rect
+                      x={labelPos.x + 4}
+                      y={labelPos.y + 4}
+                      width="76"
+                      height="16"
+                      rx="4"
+                      fill="rgba(255,255,255,0.94)"
+                      stroke={isCritical ? "#fda4af" : "#fcd34d"}
+                      strokeWidth="1"
+                    />
+                    <text
+                      x={labelPos.x + 9}
+                      y={labelPos.y + 15}
+                      fill={isCritical ? "#9f1239" : "#92400e"}
+                      fontSize="8.5"
+                      fontWeight="700"
+                    >
+                      {feed.id}
+                    </text>
+                  </>
+                )}
               </g>
             );
           })}
@@ -510,22 +547,16 @@ export function KarnatakaMapCanvas({
         {droneReconActive && (
           <g pointerEvents="none">
             <polyline
-              points={toPolylinePoints(DRONE_CORRIDOR_KARNATAKA)}
+              points={toPolylinePoints(DRONE_CORRIDOR_INDIA)}
               fill="none"
               stroke="#7c3aed"
               strokeWidth="2"
               strokeDasharray="6 4"
             />
             {(() => {
-              const dp = project(DRONE_RECON_KARNATAKA);
+              const dp = project(DRONE_RECON_INDIA);
               return (
                 <g transform={`translate(${dp.x}, ${dp.y})`}>
-                  <polygon
-                    points="0,0 32,38 -28,42"
-                    fill="rgba(124, 58, 237, 0.16)"
-                    stroke="#a78bfa"
-                    strokeWidth="1"
-                  />
                   <circle r="8.5" fill="#7c3aed" stroke="#ffffff" strokeWidth="2" />
                   <text y="3" textAnchor="middle" fill="#ffffff" fontSize="8" fontWeight="bold">
                     D1
@@ -540,15 +571,15 @@ export function KarnatakaMapCanvas({
         {showRoutes &&
           requests.map((req) => {
             const isSelected = req.id === selectedRequestId;
-            const direct = req.routeWaypoints?.map(mapToKarnatakaCoords);
-            const detour = req.detourWaypoints?.map(mapToKarnatakaCoords);
-            const dest = project(mapToKarnatakaCoords(req.destination));
+            const direct = req.routeWaypoints?.map(mapToIndiaCoords);
+            const detour = req.detourWaypoints?.map(mapToIndiaCoords);
+            const dest = project(mapToIndiaCoords(req.destination));
             const matchesSearch =
               Boolean(searchLower) &&
               `${req.id} ${req.title} ${req.recipientName}`.toLowerCase().includes(searchLower);
             const hasDetour =
               detour && detour.length >= 2 && req.avoidedHazards && req.avoidedHazards.length > 0;
-            const showLabel = isSelected || matchesSearch || zoom >= 8.2;
+            const showLabel = isSelected || matchesSearch || zoom >= 16.2;
 
             return (
               <g
@@ -573,7 +604,7 @@ export function KarnatakaMapCanvas({
                       points={toPolylinePoints(detour)}
                       fill="none"
                       stroke="#0284c7"
-                      strokeOpacity={isSelected ? 0.25 : 0.14}
+                      strokeOpacity={isSelected ? 0.24 : 0.14}
                       strokeWidth={isSelected || matchesSearch ? 9 : 5}
                       strokeLinecap="round"
                       strokeLinejoin="round"
@@ -586,7 +617,7 @@ export function KarnatakaMapCanvas({
                       strokeWidth={isSelected || matchesSearch ? 3.5 : 2.3}
                       strokeLinecap="round"
                       strokeLinejoin="round"
-                      markerEnd="url(#ka-detour-arrow)"
+                      markerEnd="url(#in-detour-arrow)"
                     />
                   </>
                 )}
@@ -630,7 +661,7 @@ export function KarnatakaMapCanvas({
         {/* Road Closures */}
         {showHazards &&
           roadClosures.map((closure) => {
-            const pt = project(mapToKarnatakaCoords(closure.coordinates));
+            const pt = project(mapToIndiaCoords(closure.coordinates));
             return (
               <g
                 key={closure.id}
@@ -650,7 +681,7 @@ export function KarnatakaMapCanvas({
         {/* Supplier Hubs */}
         {showSuppliers &&
           suppliers.map((sup) => {
-            const pt = project(mapToKarnatakaCoords(sup.coordinates));
+            const pt = project(mapToIndiaCoords(sup.coordinates));
             const matchesSearch =
               Boolean(searchLower) && `${sup.id} ${sup.name}`.toLowerCase().includes(searchLower);
             return (
@@ -675,19 +706,23 @@ export function KarnatakaMapCanvas({
                 <text x="0" y="3.5" textAnchor="middle" fill="#ffffff" fontSize="9" fontWeight="bold">
                   H
                 </text>
-                <rect
-                  x="11"
-                  y="-14"
-                  width="56"
-                  height="14"
-                  rx="4"
-                  fill="rgba(255,255,255,0.95)"
-                  stroke="#a7f3d0"
-                  strokeWidth="0.9"
-                />
-                <text x="15" y="-4" fill="#065f46" fontSize="8" fontWeight="700">
-                  {sup.id}
-                </text>
+                {zoom >= 13 && (
+                  <>
+                    <rect
+                      x="11"
+                      y="-14"
+                      width="56"
+                      height="14"
+                      rx="4"
+                      fill="rgba(255,255,255,0.95)"
+                      stroke="#a7f3d0"
+                      strokeWidth="0.9"
+                    />
+                    <text x="15" y="-4" fill="#065f46" fontSize="8" fontWeight="700">
+                      {sup.id}
+                    </text>
+                  </>
+                )}
               </g>
             );
           })}
@@ -695,7 +730,7 @@ export function KarnatakaMapCanvas({
         {/* Vehicles */}
         {showVehicles &&
           vehicles.map((veh) => {
-            const pt = project(mapToKarnatakaCoords(veh.coordinates));
+            const pt = project(mapToIndiaCoords(veh.coordinates));
             const isLowConf = veh.confidenceScore < 0.75;
             const matchesSearch =
               Boolean(searchLower) &&
@@ -717,7 +752,7 @@ export function KarnatakaMapCanvas({
                 <text x="0" y="3" textAnchor="middle" fill="#ffffff" fontSize="8" fontWeight="bold">
                   T
                 </text>
-                {(matchesSearch || zoom >= 7.8) && (
+                {(matchesSearch || zoom >= 16.2) && (
                   <g transform="translate(10, -8)">
                     <rect
                       width="48"
@@ -742,22 +777,22 @@ export function KarnatakaMapCanvas({
             );
           })}
 
-        {/* Custom Pin */}
+        {/* Custom Searched Location Pin */}
         {customPinCoord &&
           (() => {
-            const cp = project(mapToKarnatakaCoords(customPinCoord));
+            const cp = project(mapToIndiaCoords(customPinCoord));
             return (
               <g transform={`translate(${cp.x}, ${cp.y})`}>
-                <circle r="11" fill="rgba(2, 132, 199, 0.22)" stroke="#0284c7" strokeWidth="2" />
-                <circle r="4.5" fill="#0284c7" stroke="#ffffff" strokeWidth="1.5" />
+                <circle r="13" fill="rgba(2, 132, 199, 0.22)" stroke="#0284c7" strokeWidth="2" />
+                <circle r="5" fill="#0284c7" stroke="#ffffff" strokeWidth="2" />
               </g>
             );
           })()}
       </svg>
 
-      {/* Subtle Map Attribution Badge */}
-      <div className="pointer-events-none absolute right-14 bottom-3 z-10 rounded-md bg-white/85 px-2 py-0.5 text-[10px] font-medium text-slate-600 shadow-xs backdrop-blur-xs">
-        Karnataka · {isSatellite ? "Esri Satellite" : mapMode === "terrain" ? "Esri Terrain" : "CARTO OpenStreetMap"}
+      {/* Live Zoom & Coordinates Attribution Badge */}
+      <div className="pointer-events-none absolute right-14 bottom-3 z-10 rounded-lg bg-white/90 px-2.5 py-1 text-[10px] font-medium text-slate-700 shadow-xs backdrop-blur-xs">
+        India · {zoomDetailLabel} ({zoom.toFixed(1)}x) · © OpenStreetMap / Esri
       </div>
     </div>
   );
