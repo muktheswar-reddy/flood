@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useCallback, useRef } from "react";
+import React, { useCallback, useRef, useState } from "react";
 import {
   Activity,
   AlertOctagon,
@@ -10,7 +10,6 @@ import {
   CheckCircle2,
   ClipboardCheck,
   CloudLightning,
-  Database,
   Flame,
   KeyRound,
   Navigation,
@@ -20,7 +19,6 @@ import {
   RefreshCw,
   RotateCcw,
   ShieldAlert,
-  Sparkles,
   Truck,
   UserCheck,
   WifiOff,
@@ -84,8 +82,8 @@ function getAgentStatusStyle(status: AgentStatus): {
 } {
   const styleMap: Record<AgentStatus, { dot: string; text: string; label: string }> = {
     VERIFIED: { dot: "bg-emerald-500", text: "text-emerald-700", label: "Active" },
-    WARNING: { dot: "bg-amber-500", text: "text-amber-800", label: "Warning" },
-    BLOCKED: { dot: "bg-rose-500", text: "text-rose-700", label: "Blocked" },
+    WARNING: { dot: "bg-amber-500", text: "text-amber-800", label: "Alert" },
+    BLOCKED: { dot: "bg-rose-500", text: "text-rose-700", label: "Halted" },
     ANALYZING: { dot: "bg-sky-500", text: "text-sky-700", label: "Analyzing" },
     IDLE: { dot: "bg-slate-400", text: "text-slate-600", label: "Idle" },
   };
@@ -112,7 +110,7 @@ function getRequestStatusMeta(status: ReliefRequest["status"]): {
   switch (status) {
     case "PENDING_APPROVAL":
       return {
-        label: "Pending Review",
+        label: "Needs Approval",
         stripe: "border-l-amber-500",
         pill: "bg-amber-50 text-amber-800 border-amber-200",
       };
@@ -125,7 +123,7 @@ function getRequestStatusMeta(status: ReliefRequest["status"]): {
       };
     case "REROUTED":
       return {
-        label: "Rerouted Safe",
+        label: "Rerouted Safely",
         stripe: "border-l-sky-500",
         pill: "bg-sky-50 text-sky-800 border-sky-200",
       };
@@ -207,6 +205,7 @@ export function CommandCenter({
     initialServices,
   });
 
+  const [agentFilter, setAgentFilter] = useState<AgentName | "ALL">("ALL");
   const tabRefs = useRef<Array<HTMLButtonElement | null>>([null, null, null]);
 
   const handleTabKeyDown = useCallback(
@@ -235,43 +234,49 @@ export function CommandCenter({
     .replace(/^ACTIVE CRISIS:\s*/i, "")
     .replace(/\s*—\s*AUTONOMOUS SWARM COORDINATOR$/i, "");
 
+  const visibleMessages =
+    agentFilter === "ALL"
+      ? swarmState.agentMessages
+      : swarmState.agentMessages.filter((m) => m.agent === agentFilter);
+
   return (
     <ErrorBoundary>
       <div className="flex min-h-screen flex-col bg-slate-50 text-slate-900">
-        {/* Clean White Persistent Command Bar */}
+        {/* Clean Single-Row White Command Bar */}
         <header className="sticky top-0 z-30 border-b border-slate-200 bg-white/95 backdrop-blur-md">
           <a href="#main-content" className="skip-link visually-hidden">
             Skip to main content
           </a>
 
-          <div className="mx-auto flex max-w-[1640px] flex-wrap items-center justify-between gap-4 px-5 py-3">
-            {/* Brand + Calm Crisis Pill */}
-            <div className="flex items-center gap-3.5">
-              <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-sky-600 text-white shadow-sm">
+          <div className="mx-auto flex max-w-[1640px] flex-wrap items-center justify-between gap-3 px-5 py-2.5">
+            {/* Left: Brand & Active Crisis */}
+            <div className="flex items-center gap-3">
+              <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-sky-600 text-white shadow-xs">
                 <Atom className="h-5 w-5" aria-hidden="true" />
               </div>
               <div>
-                <div className="flex flex-wrap items-center gap-2">
-                  <h1 className="text-base font-bold tracking-tight text-slate-900">
+                <div className="flex items-center gap-2">
+                  <h1 className="text-sm font-bold tracking-tight text-slate-900">
                     ARES Swarm
                   </h1>
-                  <span className="rounded-full border border-slate-200 bg-slate-100 px-2.5 py-0.5 text-[11px] font-medium text-slate-600">
-                    Disaster Logistics
+                  <span className="inline-flex items-center gap-1 rounded-full bg-rose-50 px-2 py-0.5 text-[11px] font-medium text-rose-700">
+                    <Flame className="h-3 w-3 text-rose-600" aria-hidden="true" />
+                    <span className="hidden sm:inline">{crisisSummary}</span>
+                    <span className="sm:hidden">Active Crisis</span>
                   </span>
                 </div>
-                <p className="mt-0.5 inline-flex items-center gap-1.5 text-xs font-medium text-rose-700">
-                  <Flame className="h-3.5 w-3.5 text-rose-600" aria-hidden="true" />
-                  <span>{crisisSummary}</span>
+                <p className="text-[11px] text-slate-500">
+                  Emergency Logistics Coordinator
                 </p>
               </div>
             </div>
 
-            {/* Center Segmented Tab Navigation */}
+            {/* Center: Segmented Navigation Tabs */}
             <nav aria-label="Command center views">
               <div
                 role="tablist"
                 aria-label="Primary operational views"
-                className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1"
+                className="flex items-center gap-1 rounded-xl border border-slate-200 bg-slate-100/80 p-1"
               >
                 <button
                   ref={(el) => {
@@ -284,14 +289,14 @@ export function CommandCenter({
                   tabIndex={activeTab === "command" ? 0 : -1}
                   onClick={() => setActiveTab("command")}
                   onKeyDown={(e) => handleTabKeyDown(e, 0)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                     activeTab === "command"
                       ? "bg-white text-slate-900 shadow-xs"
                       : "text-slate-600 hover:text-slate-900"
                   }`}
                 >
                   <Activity className="h-3.5 w-3.5 text-sky-600" aria-hidden="true" />
-                  Command Center (Live)
+                  Command Center
                 </button>
                 <button
                   ref={(el) => {
@@ -304,7 +309,7 @@ export function CommandCenter({
                   tabIndex={activeTab === "approvals" ? 0 : -1}
                   onClick={() => setActiveTab("approvals")}
                   onKeyDown={(e) => handleTabKeyDown(e, 1)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                     activeTab === "approvals"
                       ? "bg-white text-slate-900 shadow-xs"
                       : "text-slate-600 hover:text-slate-900"
@@ -326,7 +331,7 @@ export function CommandCenter({
                   tabIndex={activeTab === "audit" ? 0 : -1}
                   onClick={() => setActiveTab("audit")}
                   onKeyDown={(e) => handleTabKeyDown(e, 2)}
-                  className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition ${
+                  className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition ${
                     activeTab === "audit"
                       ? "bg-white text-slate-900 shadow-xs"
                       : "text-slate-600 hover:text-slate-900"
@@ -343,22 +348,12 @@ export function CommandCenter({
               </div>
             </nav>
 
-            {/* Right Status & Key Controls */}
-            <div className="flex flex-wrap items-center gap-2.5">
-              <div className="hidden items-center gap-2 text-xs xl:flex">
-                <span className="inline-flex items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 font-semibold text-emerald-800">
-                  <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
-                  {healthyAgentsCount}/6 Agents Online
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700">
-                  <Sparkles className="h-3 w-3 text-sky-600" aria-hidden="true" />
-                  {services.gemini ? "Gemini Live" : "Deterministic"}
-                </span>
-                <span className="inline-flex items-center gap-1 rounded-full border border-slate-200 bg-slate-50 px-2.5 py-1 font-medium text-slate-700">
-                  <Database className="h-3 w-3 text-slate-500" aria-hidden="true" />
-                  {services.firebase ? "Firestore" : "In-Memory"}
-                </span>
-              </div>
+            {/* Right: Agent Health, API Key Button, Role Selector */}
+            <div className="flex flex-wrap items-center gap-2">
+              <span className="hidden items-center gap-1.5 rounded-full border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 2xl:inline-flex">
+                <span className="h-2 w-2 rounded-full bg-emerald-500" aria-hidden="true" />
+                {healthyAgentsCount}/6 Agents
+              </span>
 
               <button
                 type="button"
@@ -373,11 +368,8 @@ export function CommandCenter({
                 {hasActiveMapsKey ? "Maps Key Connected" : "Add Maps API Key"}
               </button>
 
-              <div className="flex items-center gap-2 rounded-xl border border-slate-200 bg-white px-2.5 py-1">
-                <label
-                  htmlFor={roleSelectId}
-                  className="text-xs font-medium text-slate-500"
-                >
+              <div className="flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-1">
+                <label htmlFor={roleSelectId} className="text-xs font-medium text-slate-500">
                   Role
                 </label>
                 <select
@@ -437,21 +429,18 @@ export function CommandCenter({
                 />
 
                 <div className="grid grid-cols-1 gap-5 xl:grid-cols-12">
-                  {/* LEFT COLUMN: Relief Requests Triage + Simulation Controls */}
+                  {/* LEFT COLUMN: Relief Requests Triage + Scenario Simulator */}
                   <section
                     aria-labelledby={requestsHeadingId}
                     className="flex flex-col space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs xl:col-span-4"
                   >
                     <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
                       <div>
-                        <h2
-                          id={requestsHeadingId}
-                          className="text-sm font-bold text-slate-900"
-                        >
+                        <h2 id={requestsHeadingId} className="text-sm font-bold text-slate-900">
                           Relief Triage Queue
                         </h2>
                         <p className="text-xs text-slate-500">
-                          {filteredRequests.length} active missions sorted by priority
+                          {filteredRequests.length} missions sorted by urgency
                         </p>
                       </div>
                       <button
@@ -477,7 +466,7 @@ export function CommandCenter({
                           type="search"
                           value={searchInput}
                           onChange={(e) => setSearchInput(e.target.value)}
-                          placeholder="Search hospital, shelter, cargo..."
+                          placeholder="Search hospital, shelter, or item..."
                           className="w-full rounded-xl border border-slate-200 bg-slate-50 px-3.5 py-2 text-xs text-slate-900 placeholder:text-slate-400 focus:bg-white focus:border-sky-500"
                         />
                       </div>
@@ -509,7 +498,7 @@ export function CommandCenter({
                     </div>
 
                     {/* Airy Triage Request Cards */}
-                    <ul className="max-h-[380px] space-y-2.5 overflow-y-auto pr-1">
+                    <ul className="max-h-[370px] space-y-2.5 overflow-y-auto pr-1">
                       {filteredRequests.map((req) => {
                         const isP1 = req.priorityRank === 1;
                         const isStale = req.freshnessStatus && req.freshnessStatus !== "FRESH";
@@ -583,7 +572,15 @@ export function CommandCenter({
                                   : ""}
                               </span>
                               {req.riskScore !== undefined && (
-                                <span className="font-mono font-semibold text-slate-700">
+                                <span
+                                  className={`font-mono font-semibold ${
+                                    req.riskScore >= 70
+                                      ? "text-rose-700"
+                                      : req.riskScore >= 50
+                                        ? "text-amber-700"
+                                        : "text-slate-700"
+                                  }`}
+                                >
                                   Risk {req.riskScore}/100
                                 </span>
                               )}
@@ -593,17 +590,22 @@ export function CommandCenter({
                       })}
                     </ul>
 
-                    {/* Crisis Simulation Controls */}
+                    {/* Scenario Simulator */}
                     <div className="space-y-2.5 border-t border-slate-100 pt-3.5">
                       <div className="flex items-center justify-between">
-                        <h3 className="text-xs font-bold uppercase tracking-wide text-slate-500">
-                          Crisis Simulation
-                        </h3>
+                        <div>
+                          <h3 className="text-xs font-bold uppercase tracking-wide text-slate-700">
+                            Actions &amp; Scenario Simulator
+                          </h3>
+                          <p className="text-[11px] text-slate-500">
+                            Test live swarm routing, safety holds, and approvals
+                          </p>
+                        </div>
                         <button
                           type="button"
                           onClick={() => void runSimulation("RESET_DEMO")}
                           disabled={isBusy}
-                          className="inline-flex items-center gap-1 text-xs font-semibold text-slate-600 hover:text-slate-900"
+                          className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-600 hover:bg-slate-100 hover:text-slate-900"
                         >
                           <RotateCcw className="h-3.5 w-3.5" aria-hidden="true" />
                           Reset
@@ -627,10 +629,15 @@ export function CommandCenter({
                         type="button"
                         disabled={isBusy}
                         onClick={() => void runSimulation("TRIGGER_FLOOD_HAZARD")}
-                        className="flex w-full items-center justify-center gap-2 rounded-xl border border-amber-300 bg-amber-50 px-3.5 py-2 text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
+                        className="flex w-full items-center justify-between rounded-xl border border-amber-200 bg-amber-50/90 px-3 py-2 text-left text-xs font-semibold text-amber-900 hover:bg-amber-100 disabled:opacity-60"
                       >
-                        <Zap className="h-4 w-4 text-amber-600" aria-hidden="true" />
-                        Trigger Flood Hazard / Roadblock
+                        <span className="inline-flex items-center gap-2">
+                          <Zap className="h-4 w-4 text-amber-600" aria-hidden="true" />
+                          Simulate Flood Blockage
+                        </span>
+                        <span className="text-[11px] font-normal text-amber-800">
+                          Auto-reroutes trucks
+                        </span>
                       </button>
 
                       <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
@@ -641,7 +648,7 @@ export function CommandCenter({
                           className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-slate-200 bg-white px-2.5 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50 disabled:opacity-60"
                         >
                           <WifiOff className="h-3.5 w-3.5 text-amber-600 shrink-0" aria-hidden="true" />
-                          Inject Stale Faults
+                          Test Stale Sensors
                         </button>
                         <button
                           type="button"
@@ -650,7 +657,7 @@ export function CommandCenter({
                           className="inline-flex items-center justify-center gap-1.5 rounded-xl border border-violet-200 bg-violet-50 px-2.5 py-2 text-xs font-semibold text-violet-900 hover:bg-violet-100 disabled:opacity-60"
                         >
                           <ShieldAlert className="h-3.5 w-3.5 text-violet-600 shrink-0" aria-hidden="true" />
-                          Scarce Medical Dispatch
+                          Test Scarce Medical
                         </button>
                       </div>
 
@@ -685,7 +692,7 @@ export function CommandCenter({
                     />
                   </div>
 
-                  {/* RIGHT COLUMN: AI Agents Collaboration Feed */}
+                  {/* RIGHT COLUMN: Interactive AI Swarm Activity */}
                   <aside
                     aria-labelledby={agentsHeadingId}
                     className="flex flex-col space-y-4 rounded-2xl border border-slate-200 bg-white p-4 shadow-xs xl:col-span-3"
@@ -693,26 +700,40 @@ export function CommandCenter({
                     <div className="flex items-center justify-between gap-2 border-b border-slate-100 pb-3">
                       <div className="flex items-center gap-2">
                         <Bot className="h-4 w-4 text-sky-600" aria-hidden="true" />
-                        <h2
-                          id={agentsHeadingId}
-                          className="text-sm font-bold text-slate-900"
-                        >
-                          AI Swarm Activity
-                        </h2>
+                        <div>
+                          <h2 id={agentsHeadingId} className="text-sm font-bold text-slate-900">
+                            AI Swarm Activity
+                          </h2>
+                          <p className="text-[11px] text-slate-500">
+                            Click an agent to filter updates
+                          </p>
+                        </div>
                       </div>
                       <span className="rounded-full bg-emerald-50 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700">
                         {healthyAgentsCount}/6 Online
                       </span>
                     </div>
 
-                    {/* 6-Agent Status Grid */}
+                    {/* Interactive 6-Agent Filter Cards */}
                     <div className="grid grid-cols-2 gap-2">
                       {swarmState.agentStatuses.map((card) => {
                         const statusStyle = getAgentStatusStyle(card.status);
+                        const isFiltered = agentFilter === card.agent;
                         return (
-                          <div
+                          <button
                             key={card.agent}
-                            className="rounded-xl border border-slate-200 bg-slate-50/70 p-2.5"
+                            type="button"
+                            aria-pressed={isFiltered}
+                            onClick={() =>
+                              setAgentFilter((curr) =>
+                                curr === card.agent ? "ALL" : card.agent,
+                              )
+                            }
+                            className={`rounded-xl border p-2.5 text-left transition ${
+                              isFiltered
+                                ? "border-sky-400 bg-sky-50/70 ring-1 ring-sky-300"
+                                : "border-slate-200 bg-slate-50/70 hover:border-slate-300 hover:bg-white"
+                            }`}
                           >
                             <div className="flex items-center gap-1.5">
                               <AgentCardIcon agent={card.agent} />
@@ -729,19 +750,32 @@ export function CommandCenter({
                               />
                               {statusStyle.label}
                             </p>
-                          </div>
+                          </button>
                         );
                       })}
                     </div>
+
+                    {agentFilter !== "ALL" && (
+                      <div className="flex items-center justify-between rounded-lg bg-sky-50 px-3 py-1.5 text-xs text-sky-900">
+                        <span>Showing {AGENT_LABELS[agentFilter]} agent messages</span>
+                        <button
+                          type="button"
+                          onClick={() => setAgentFilter("ALL")}
+                          className="font-semibold underline"
+                        >
+                          Show all
+                        </button>
+                      </div>
+                    )}
 
                     {/* Chronological Reasoning Timeline */}
                     <div
                       aria-live="polite"
                       aria-atomic="false"
                       aria-label="Live AI agent reasoning stream"
-                      className="max-h-[540px] flex-1 space-y-2.5 overflow-y-auto pr-1"
+                      className="max-h-[500px] flex-1 space-y-2.5 overflow-y-auto pr-1"
                     >
-                      {swarmState.agentMessages.slice(0, 24).map((msg) => (
+                      {visibleMessages.slice(0, 24).map((msg) => (
                         <article
                           key={msg.id}
                           className="rounded-xl border border-slate-100 bg-slate-50/60 p-3 text-xs"
@@ -833,7 +867,7 @@ export function CommandCenter({
             open={mapsConfigOpen}
             currentKey={runtimeMapsKey}
             currentMapId={runtimeMapId}
-            hasEnvKey={services.maps}
+            services={services}
             authError={null}
             onClose={() => setMapsConfigOpen(false)}
             onSave={(nextKey, nextMapId) => updateRuntimeMapsConfig(nextKey, nextMapId)}

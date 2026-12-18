@@ -30,6 +30,7 @@ import {
 import type {
   Coordinates,
   ReliefRequest,
+  RoadClosure,
   SupplierWarehouse,
   VehicleTelemetry,
   WeatherHazardFeed,
@@ -38,8 +39,6 @@ import {
   DispatchMapSvgFallback,
   DRONE_CORRIDOR_PATH,
   DRONE_RECON_POSITION,
-  SVG_HEIGHT,
-  SVG_WIDTH,
   type MapDisplayMode,
 } from "./DispatchMapSvgFallback";
 
@@ -139,9 +138,9 @@ interface SelectedMapEntity {
 }
 
 /**
- * Interactive Live Dispatch & Hazard Map supporting Daylight Google Maps Platform
+ * Interactive Dispatch & Hazard Map supporting Daylight Google Maps Platform
  * (Satellite Hybrid, Road Map, Terrain, Live Traffic, Street View) and a crisp
- * light cartographic SVG fallback when no key is configured.
+ * draggable/clickable light vector map fallback.
  */
 export function DispatchHazardMap({
   weatherFeeds,
@@ -181,6 +180,7 @@ export function DispatchHazardMap({
   const [liveTraffic, setLiveTraffic] = useState(true);
   const [streetViewActive, setStreetViewActive] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
+  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
   const [showHazards, setShowHazards] = useState(true);
   const [showSuppliers, setShowSuppliers] = useState(true);
   const [showVehicles, setShowVehicles] = useState(true);
@@ -207,7 +207,7 @@ export function DispatchHazardMap({
         const libs = await loadGoogleMapsLibraries(mapsApiKey, () => {
           if (!cancelled) {
             setGoogleAuthError(
-              "Google Maps API key authentication failed or Maps JavaScript API is disabled. Switched to Cartographic Fallback.",
+              "Google Maps API key authentication failed or Maps JavaScript API is disabled. Switched to Vector Fallback.",
             );
             setLoadedForKey(null);
           }
@@ -253,7 +253,7 @@ export function DispatchHazardMap({
       } catch {
         if (!cancelled) {
           setGoogleAuthError(
-            "Unable to load Google Maps Platform script. Using Cartographic Fallback.",
+            "Unable to load Google Maps Platform script. Using Built-in Vector Map.",
           );
           setLoadedForKey(null);
         }
@@ -326,7 +326,7 @@ export function DispatchHazardMap({
           strokeOpacity: 0.95,
           strokeWeight: 2.2,
           fillColor: strokeColor,
-          fillOpacity: isCritical ? 0.25 : 0.2,
+          fillOpacity: isCritical ? 0.24 : 0.18,
           map,
         });
 
@@ -628,23 +628,76 @@ export function DispatchHazardMap({
   );
 
   const usingGoogleMapsLive = Boolean(mapsApiKey) && !googleAuthError;
-
-  const viewBox = useMemo(() => {
-    const w = SVG_WIDTH / zoomLevel;
-    const h = SVG_HEIGHT / zoomLevel;
-    const x = (SVG_WIDTH - w) / 2;
-    const y = (SVG_HEIGHT - h) / 2;
-    return `${x} ${y} ${w} ${h}`;
-  }, [zoomLevel]);
-
   const searchLower = mapSearch.trim().toLowerCase();
+
+  function selectHazardEntity(feed: WeatherHazardFeed): void {
+    const center = getPolygonCentroid(feed.polygon);
+    if (usingGoogleMapsLive && mapInstanceRef.current) {
+      mapInstanceRef.current.panTo(center);
+    }
+    const freshness = evaluateFreshness(feed.timestamp, feed.confidenceScore);
+    setSelectedEntity({
+      kind: "HAZARD",
+      title: feed.title,
+      subtitle: `${feed.hazardType.toUpperCase()} · ${feed.severity} · Confidence ${Math.round(feed.confidenceScore * 100)}%`,
+      details: `Freshness: ${freshness.status} | Source: ${feed.source}`,
+    });
+  }
+
+  function selectClosureEntity(closure: RoadClosure & { hazardTitle: string }): void {
+    setSelectedEntity({
+      kind: "HAZARD",
+      title: closure.name,
+      subtitle: `Road Closure · ${closure.hazardTitle}`,
+      details: closure.reason,
+    });
+  }
+
+  function selectSupplierEntity(sup: SupplierWarehouse): void {
+    if (usingGoogleMapsLive && mapInstanceRef.current) {
+      mapInstanceRef.current.panTo(sup.coordinates);
+    }
+    setSelectedEntity({
+      kind: "SUPPLIER",
+      title: sup.name,
+      subtitle: `${sup.region} · ${sup.exactCoordinatesDisplay}`,
+      details: `Manager: ${sup.managerName} | Contact: ${sup.contactPhone}`,
+    });
+  }
+
+  function selectVehicleEntity(veh: VehicleTelemetry): void {
+    if (usingGoogleMapsLive && mapInstanceRef.current) {
+      mapInstanceRef.current.panTo(veh.coordinates);
+    }
+    setSelectedEntity({
+      kind: "VEHICLE",
+      title: veh.callsign,
+      subtitle: `${veh.clearanceType} · ${veh.readiness}`,
+      details: `Fuel: ${veh.fuelPct}% | Confidence: ${Math.round(veh.confidenceScore * 100)}%`,
+    });
+  }
+
+  function selectRequestEntity(reqId: string): void {
+    onSelectRequest?.(reqId);
+    const req = requests.find((r) => r.id === reqId);
+    if (!req) return;
+    if (usingGoogleMapsLive && mapInstanceRef.current) {
+      mapInstanceRef.current.panTo(req.destination);
+    }
+    setSelectedEntity({
+      kind: "REQUEST",
+      title: `${req.id}: ${req.title}`,
+      subtitle: `${req.recipientName} (${req.status})`,
+      details: `Avoided Hazards: ${req.avoidedHazards?.join(", ") || "None"} | ETA: ${req.etaMinutes ?? "--"} min`,
+    });
+  }
 
   function handleZoomIn(): void {
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       const curr = mapInstanceRef.current.getZoom() ?? DEFAULT_GOOGLE_ZOOM;
       mapInstanceRef.current.setZoom(Math.min(17, curr + 1));
     } else {
-      setZoomLevel((z) => Math.min(2, Math.round((z + 0.25) * 100) / 100));
+      setZoomLevel((z) => Math.min(2.4, Math.round((z + 0.3) * 100) / 100));
     }
   }
 
@@ -653,12 +706,13 @@ export function DispatchHazardMap({
       const curr = mapInstanceRef.current.getZoom() ?? DEFAULT_GOOGLE_ZOOM;
       mapInstanceRef.current.setZoom(Math.max(7, curr - 1));
     } else {
-      setZoomLevel((z) => Math.max(1, Math.round((z - 0.25) * 100) / 100));
+      setZoomLevel((z) => Math.max(1, Math.round((z - 0.3) * 100) / 100));
     }
   }
 
   function handleResetMapView(): void {
     setCustomPinCoord(null);
+    setPanOffset({ x: 0, y: 0 });
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       mapInstanceRef.current.setCenter(DEFAULT_CENTER);
       mapInstanceRef.current.setZoom(DEFAULT_GOOGLE_ZOOM);
@@ -715,17 +769,10 @@ export function DispatchHazardMap({
         .includes(q),
     );
     if (matchedReq) {
-      onSelectRequest?.(matchedReq.id);
-      if (usingGoogleMapsLive && mapInstanceRef.current) {
-        mapInstanceRef.current.panTo(matchedReq.destination);
-        if (jumpZoom) mapInstanceRef.current.setZoom(13);
+      selectRequestEntity(matchedReq.id);
+      if (usingGoogleMapsLive && mapInstanceRef.current && jumpZoom) {
+        mapInstanceRef.current.setZoom(13);
       }
-      setSelectedEntity({
-        kind: "REQUEST",
-        title: `${matchedReq.id}: ${matchedReq.title}`,
-        subtitle: `${matchedReq.recipientName} (${matchedReq.status})`,
-        details: `Avoided Hazards: ${matchedReq.avoidedHazards?.join(", ") || "None"} | ETA: ${matchedReq.etaMinutes ?? "--"}m`,
-      });
       return;
     }
 
@@ -733,16 +780,10 @@ export function DispatchHazardMap({
       `${s.id} ${s.name} ${s.region}`.toLowerCase().includes(q),
     );
     if (matchedSup) {
-      if (usingGoogleMapsLive && mapInstanceRef.current) {
-        mapInstanceRef.current.panTo(matchedSup.coordinates);
-        if (jumpZoom) mapInstanceRef.current.setZoom(13);
+      selectSupplierEntity(matchedSup);
+      if (usingGoogleMapsLive && mapInstanceRef.current && jumpZoom) {
+        mapInstanceRef.current.setZoom(13);
       }
-      setSelectedEntity({
-        kind: "SUPPLIER",
-        title: matchedSup.name,
-        subtitle: `${matchedSup.region} · ${matchedSup.exactCoordinatesDisplay}`,
-        details: `Manager: ${matchedSup.managerName} | Contact: ${matchedSup.contactPhone}`,
-      });
       return;
     }
 
@@ -750,16 +791,10 @@ export function DispatchHazardMap({
       `${v.id} ${v.callsign} ${v.clearanceType}`.toLowerCase().includes(q),
     );
     if (matchedVeh) {
-      if (usingGoogleMapsLive && mapInstanceRef.current) {
-        mapInstanceRef.current.panTo(matchedVeh.coordinates);
-        if (jumpZoom) mapInstanceRef.current.setZoom(13);
+      selectVehicleEntity(matchedVeh);
+      if (usingGoogleMapsLive && mapInstanceRef.current && jumpZoom) {
+        mapInstanceRef.current.setZoom(13);
       }
-      setSelectedEntity({
-        kind: "VEHICLE",
-        title: matchedVeh.callsign,
-        subtitle: `${matchedVeh.clearanceType} · ${matchedVeh.readiness}`,
-        details: `Fuel: ${matchedVeh.fuelPct}% | Confidence: ${Math.round(matchedVeh.confidenceScore * 100)}%`,
-      });
     }
   }
 
@@ -768,43 +803,46 @@ export function DispatchHazardMap({
       aria-labelledby={headingId}
       className="flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
     >
-      {/* Top Map Header Bar */}
+      {/* Clean Single-Row Map Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
         <div>
           <h2 id={headingId} className="text-sm font-bold text-slate-900">
             Interactive Dispatch &amp; Hazard Map
           </h2>
-          <p className="text-xs text-slate-500">Region B · Gulf Coast Sector 4</p>
+          <p className="text-xs text-slate-500">
+            Region B · Drag to pan or click any pin to inspect
+          </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
-          <span
-            className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
-              usingGoogleMapsLive && googleMapReady
-                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-                : "border-slate-200 bg-slate-100 text-slate-700"
-            }`}
-          >
-            {usingGoogleMapsLive && googleMapReady
-              ? "Google Maps Live"
-              : "Cartographic Fallback"}
-          </span>
-          {onOpenKeyModal && (
-            <button
-              type="button"
-              onClick={onOpenKeyModal}
-              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition ${
-                usingGoogleMapsLive
-                  ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
-                  : "border-sky-300 bg-sky-600 text-white hover:bg-sky-700 shadow-xs"
-              }`}
-            >
-              <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
-              {usingGoogleMapsLive ? "Change Maps Key" : "Add Google Maps Key"}
-            </button>
-          )}
-        </div>
+        <span
+          className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
+            usingGoogleMapsLive && googleMapReady
+              ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+              : "border-slate-200 bg-slate-100 text-slate-700"
+          }`}
+        >
+          {usingGoogleMapsLive && googleMapReady
+            ? "Google Maps Live"
+            : "Built-in Vector Map"}
+        </span>
       </div>
+
+      {/* Slim Key Activation Banner when no Google Maps key is set */}
+      {!usingGoogleMapsLive && onOpenKeyModal && (
+        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/80 px-3 py-2 text-xs">
+          <span className="text-sky-900">
+            Want real satellite &amp; street imagery? Connect your Google Maps API key.
+          </span>
+          <button
+            type="button"
+            onClick={onOpenKeyModal}
+            className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-700"
+          >
+            <KeyRound className="h-3 w-3" aria-hidden="true" />
+            Connect Key
+          </button>
+        </div>
+      )}
 
       {googleAuthError && (
         <p
@@ -815,10 +853,10 @@ export function DispatchHazardMap({
         </p>
       )}
 
-      {/* Mode Switcher Toolbar */}
+      {/* Clean Mode & Layer Toolbar */}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <div
-          className="flex flex-wrap items-center gap-1.5"
+          className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1"
           role="group"
           aria-label="Map view modes"
         >
@@ -826,36 +864,36 @@ export function DispatchHazardMap({
             type="button"
             aria-pressed={mapMode === "hybrid"}
             onClick={() => setMapMode("hybrid")}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
               mapMode === "hybrid"
-                ? "border-sky-300 bg-sky-50 text-sky-800"
-                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                ? "bg-white text-sky-700 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <Satellite className="h-3.5 w-3.5" aria-hidden="true" />
-            Satellite Hybrid
+            Satellite
           </button>
           <button
             type="button"
             aria-pressed={mapMode === "roadmap"}
             onClick={() => setMapMode("roadmap")}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
               mapMode === "roadmap"
-                ? "border-sky-300 bg-sky-50 text-sky-800"
-                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                ? "bg-white text-sky-700 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
-            Road Map
+            Streets
           </button>
           <button
             type="button"
             aria-pressed={mapMode === "terrain"}
             onClick={() => setMapMode("terrain")}
-            className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+            className={`rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
               mapMode === "terrain"
-                ? "border-sky-300 bg-sky-50 text-sky-800"
-                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                ? "bg-white text-sky-700 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             Terrain
@@ -864,23 +902,23 @@ export function DispatchHazardMap({
             type="button"
             aria-pressed={liveTraffic}
             onClick={() => setLiveTraffic((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
               liveTraffic
-                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
-                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                ? "bg-emerald-50 text-emerald-800"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-            Live Traffic
+            Traffic
           </button>
           <button
             type="button"
             aria-pressed={streetViewActive}
             onClick={handleToggleStreetView}
-            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
               streetViewActive
-                ? "border-violet-300 bg-violet-50 text-violet-800"
-                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+                ? "bg-violet-50 text-violet-800"
+                : "text-slate-600 hover:text-slate-900"
             }`}
           >
             <Eye className="h-3.5 w-3.5" aria-hidden="true" />
@@ -940,9 +978,9 @@ export function DispatchHazardMap({
         </div>
       </div>
 
-      {/* Full-Bleed Map Viewport with Clean Light-Glass Floating HUDs */}
+      {/* Map Viewport */}
       <div className="relative mt-3 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
-        {/* Top-Left Floating Search Bar */}
+        {/* Top-Left Search Bar */}
         <form
           role="search"
           aria-label="Search map nodes or coordinates"
@@ -950,7 +988,7 @@ export function DispatchHazardMap({
             e.preventDefault();
             locateMatchingNodeOrCoords(mapSearch, true);
           }}
-          className="absolute top-3 left-3 z-10 flex w-64 max-w-[calc(100%-6rem)] items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2.5 py-1 shadow-md backdrop-blur-md"
+          className="absolute top-3 left-3 z-10 flex w-60 max-w-[calc(100%-6rem)] items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2.5 py-1 shadow-md backdrop-blur-md"
         >
           <label htmlFor={mapSearchId} className="sr-only">
             Search node or coordinates
@@ -963,7 +1001,7 @@ export function DispatchHazardMap({
               setMapSearch(e.target.value);
               locateMatchingNodeOrCoords(e.target.value, false);
             }}
-            placeholder="Search node or lat, lng..."
+            placeholder="Find hub, hospital, or lat, lng..."
             className="w-full bg-transparent px-1 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
           />
           <button
@@ -975,17 +1013,17 @@ export function DispatchHazardMap({
           </button>
         </form>
 
-        {/* Top-Right Floating Drone-01 Live Recon HUD */}
+        {/* Compact Top-Right Drone-01 Live Recon HUD */}
         {droneReconActive ? (
           <div
             role="region"
             aria-label="Live Drone-01 aerial recon feed"
-            className="absolute top-3 right-3 z-10 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white/95 shadow-lg backdrop-blur-md"
+            className="absolute top-3 right-3 z-10 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white/95 shadow-lg backdrop-blur-md"
           >
-            <div className="flex items-center justify-between border-b border-slate-100 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800">
+            <div className="flex items-center justify-between border-b border-slate-100 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800">
               <span className="flex items-center gap-1.5">
                 <span className="h-2 w-2 rounded-full bg-rose-500" aria-hidden="true" />
-                Live Drone-01 Feed
+                Drone-01 Feed
               </span>
               {onToggleDroneRecon && (
                 <button
@@ -998,7 +1036,7 @@ export function DispatchHazardMap({
                 </button>
               )}
             </div>
-            <div className="relative h-20 bg-slate-900 p-2">
+            <div className="relative h-16 bg-slate-900 p-1.5">
               <svg aria-hidden="true" viewBox="0 0 200 70" className="h-full w-full rounded border border-slate-700">
                 <rect width="200" height="70" fill="#0e1c26" />
                 <path d="M 0 42 Q 65 28 130 40 T 200 32 L 200 70 L 0 70 Z" fill="#183850" />
@@ -1006,14 +1044,14 @@ export function DispatchHazardMap({
                 <circle cx="100" cy="36" r="16" fill="none" stroke="#38bdf8" strokeDasharray="3 2" />
                 <path d="M 94 36 L 106 36 M 100 30 L 100 42" stroke="#38bdf8" strokeWidth="1.2" />
               </svg>
-              <span className="absolute top-3 right-3 rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
-                FLIR LIVE
+              <span className="absolute top-2.5 right-2.5 rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
+                FLIR
               </span>
             </div>
-            <div className="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 font-mono text-[10px] font-medium text-slate-700">
-              <span>ALT 120m</span>
-              <span>HD 4K</span>
-              <span>BAT 82%</span>
+            <div className="flex items-center justify-between bg-slate-50 px-2.5 py-1 font-mono text-[10px] font-medium text-slate-700">
+              <span>120m</span>
+              <span>4K</span>
+              <span>82%</span>
             </div>
           </div>
         ) : (
@@ -1030,14 +1068,14 @@ export function DispatchHazardMap({
           )
         )}
 
-        {/* Bottom-Left Floating Legend */}
+        {/* Bottom-Left Compact Legend */}
         <ul
           aria-label="Map symbol legend"
           className="absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-5rem)] flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white/95 px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-md backdrop-blur-md"
         >
           <li className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" aria-hidden="true" />
-            Supplier Hub
+            Hub
           </li>
           <li className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-blue-600" aria-hidden="true" />
@@ -1045,7 +1083,7 @@ export function DispatchHazardMap({
           </li>
           <li className="inline-flex items-center gap-1.5">
             <span className="h-2.5 w-2.5 rounded-full bg-rose-600" aria-hidden="true" />
-            Flood Zone
+            Flood / Alert
           </li>
           <li className="inline-flex items-center gap-1.5">
             <span className="h-0.5 w-4 bg-sky-600" aria-hidden="true" />
@@ -1054,7 +1092,7 @@ export function DispatchHazardMap({
           {droneReconActive && (
             <li className="inline-flex items-center gap-1.5 text-violet-800">
               <span className="h-0.5 w-4 border-b-2 border-dashed border-violet-600" aria-hidden="true" />
-              Drone Path
+              Drone
             </li>
           )}
         </ul>
@@ -1099,17 +1137,19 @@ export function DispatchHazardMap({
           </button>
         </div>
 
-        {/* Live Daylight Google Map OR Light Cartographic Fallback */}
+        {/* Map Canvas */}
         {usingGoogleMapsLive ? (
           <div
             ref={mapContainerRef}
             role="region"
-            className="h-[500px] min-h-[470px] w-full bg-slate-100"
+            className="h-[520px] min-h-[480px] w-full bg-slate-100"
             aria-label="Google Maps daylight live hazard and dispatch canvas"
           />
         ) : (
           <DispatchMapSvgFallback
-            viewBox={viewBox}
+            zoomLevel={zoomLevel}
+            panOffset={panOffset}
+            onPanChange={setPanOffset}
             mapMode={mapMode}
             liveTraffic={liveTraffic}
             showHazards={showHazards}
@@ -1125,30 +1165,23 @@ export function DispatchHazardMap({
             selectedRequestId={selectedRequestId}
             searchLower={searchLower}
             customPinCoord={customPinCoord}
+            onSelectHazard={selectHazardEntity}
+            onSelectClosure={selectClosureEntity}
+            onSelectSupplier={selectSupplierEntity}
+            onSelectVehicle={selectVehicleEntity}
+            onSelectRequest={selectRequestEntity}
           />
         )}
       </div>
 
-      {/* Quick Node Focus Chips & Sector Coordinates Table */}
+      {/* Quick Node Inspector Chips & Sector Table Toggle */}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-1.5">
           {weatherFeeds.map((feed) => (
             <button
               key={feed.id}
               type="button"
-              onClick={() => {
-                const center = getPolygonCentroid(feed.polygon);
-                if (usingGoogleMapsLive && mapInstanceRef.current) {
-                  mapInstanceRef.current.panTo(center);
-                }
-                const freshness = evaluateFreshness(feed.timestamp, feed.confidenceScore);
-                setSelectedEntity({
-                  kind: "HAZARD",
-                  title: feed.title,
-                  subtitle: `${feed.hazardType.toUpperCase()} · ${feed.severity} · Confidence ${Math.round(feed.confidenceScore * 100)}%`,
-                  details: `Freshness: ${freshness.status} | Source: ${feed.source}`,
-                });
-              }}
+              onClick={() => selectHazardEntity(feed)}
               className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-800 hover:bg-rose-100"
             >
               <AlertOctagon className="h-3 w-3" aria-hidden="true" />
@@ -1159,17 +1192,7 @@ export function DispatchHazardMap({
             <button
               key={sup.id}
               type="button"
-              onClick={() => {
-                if (usingGoogleMapsLive && mapInstanceRef.current) {
-                  mapInstanceRef.current.panTo(sup.coordinates);
-                }
-                setSelectedEntity({
-                  kind: "SUPPLIER",
-                  title: sup.name,
-                  subtitle: `${sup.region} · ${sup.exactCoordinatesDisplay}`,
-                  details: `Manager: ${sup.managerName} | Contact: ${sup.contactPhone}`,
-                });
-              }}
+              onClick={() => selectSupplierEntity(sup)}
               className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
             >
               <Warehouse className="h-3 w-3" aria-hidden="true" />
@@ -1180,18 +1203,7 @@ export function DispatchHazardMap({
             <button
               key={req.id}
               type="button"
-              onClick={() => {
-                onSelectRequest?.(req.id);
-                if (usingGoogleMapsLive && mapInstanceRef.current) {
-                  mapInstanceRef.current.panTo(req.destination);
-                }
-                setSelectedEntity({
-                  kind: "REQUEST",
-                  title: `${req.id}: ${req.title}`,
-                  subtitle: `${req.recipientName} (${req.status})`,
-                  details: `Avoided Hazards: ${req.avoidedHazards?.join(", ") || "None"} | ETA: ${req.etaMinutes ?? "--"}m`,
-                });
-              }}
+              onClick={() => selectRequestEntity(req.id)}
               className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-100"
             >
               <Navigation className="h-3 w-3" aria-hidden="true" />

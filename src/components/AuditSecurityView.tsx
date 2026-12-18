@@ -1,7 +1,8 @@
 "use client";
 
 import React, { useId, useMemo, useState } from "react";
-import { AlertTriangle, Eye, EyeOff, Lock, ShieldCheck } from "lucide-react";
+import { AlertTriangle, Download, Eye, EyeOff, Lock, ShieldCheck } from "lucide-react";
+import { verifyAuditChain } from "@/lib/cryptoHash";
 import type {
   AuditLogEntry,
   SupplierWarehouse,
@@ -89,17 +90,77 @@ export function AuditSecurityView({
   const sampleVehicle = vehicles[0];
   const latestHash = auditLog.at(-1)?.hash ?? "";
   const isAdmin = role === "Admin";
+  const [verifyNotice, setVerifyNotice] = useState<string | null>(null);
+
+  function handleVerifyNow(): void {
+    const check = verifyAuditChain(auditLog);
+    setVerifyNotice(
+      check.valid
+        ? `Verified ${check.checkedCount} SHA-256 ledger blocks with zero tampering.`
+        : `Integrity alert: ${check.reason}`,
+    );
+  }
+
+  function handleExportJson(): void {
+    const blob = new Blob(
+      [JSON.stringify({ exportedAt: new Date().toISOString(), role, entries: filteredEntries }, null, 2)],
+      { type: "application/json" },
+    );
+    const url = URL.createObjectURL(blob);
+    const anchor = document.createElement("a");
+    anchor.href = url;
+    anchor.download = `ares-audit-ledger-${role.toLowerCase()}.json`;
+    anchor.click();
+    URL.revokeObjectURL(url);
+  }
 
   return (
     <div className="space-y-5">
-      <div>
-        <h2 className="text-xl font-bold tracking-tight text-slate-900">
-          Immutable Audit Log &amp; System Security
-        </h2>
-        <p className="text-xs text-slate-500">
-          Cryptographically chained event ledger and role-based PII masking status
-        </p>
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <div>
+          <h2 className="text-xl font-bold tracking-tight text-slate-900">
+            Immutable Audit Log &amp; System Security
+          </h2>
+          <p className="text-xs text-slate-500">
+            Cryptographically chained event ledger and role-based PII masking status
+          </p>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-2">
+          <button
+            type="button"
+            onClick={handleVerifyNow}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-200 bg-emerald-50 px-3 py-2 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
+          >
+            <ShieldCheck className="h-4 w-4" aria-hidden="true" />
+            Verify Chain Integrity
+          </button>
+          <button
+            type="button"
+            onClick={handleExportJson}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 bg-white px-3 py-2 text-xs font-semibold text-slate-700 hover:bg-slate-50"
+          >
+            <Download className="h-4 w-4" aria-hidden="true" />
+            Export JSON
+          </button>
+        </div>
       </div>
+
+      {verifyNotice && (
+        <div
+          role="status"
+          className="flex items-center justify-between gap-2 rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs font-medium text-emerald-900"
+        >
+          <span>{verifyNotice}</span>
+          <button
+            type="button"
+            onClick={() => setVerifyNotice(null)}
+            className="font-semibold underline"
+          >
+            Dismiss
+          </button>
+        </div>
+      )}
 
       {/* Top Full-Width Summary + Security Notice Banner */}
       <div className="rounded-2xl border border-slate-200 bg-white p-5 shadow-xs">

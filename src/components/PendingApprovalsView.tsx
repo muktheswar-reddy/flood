@@ -91,7 +91,9 @@ export function PendingApprovalsView({
   const googleMapsMapId = resolveGoogleMapsMapId(runtimeMapId);
 
   const [selectedId, setSelectedId] = useState<string | null>(
-    approvals[0]?.id ?? null,
+    approvals.find((a) => a.status === "PENDING_APPROVAL")?.id ??
+      approvals[0]?.id ??
+      null,
   );
   const [checkPriority, setCheckPriority] = useState(false);
   const [checkVehicle, setCheckVehicle] = useState(false);
@@ -102,7 +104,10 @@ export function PendingApprovalsView({
   const [localWarning, setLocalWarning] = useState<string | null>(null);
 
   const activeItem =
-    approvals.find((a) => a.id === selectedId) ?? approvals[0] ?? null;
+    approvals.find((a) => a.id === selectedId) ??
+    approvals.find((a) => a.status === "PENDING_APPROVAL") ??
+    approvals[0] ??
+    null;
 
   useEffect(() => {
     if (!mapsApiKey || !previewMapRef.current || !activeItem) {

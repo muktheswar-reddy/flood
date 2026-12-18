@@ -1,6 +1,6 @@
 "use client";
 
-import React from "react";
+import React, { useRef, useState } from "react";
 import type {
   Coordinates,
   ReliefRequest,
@@ -50,8 +50,18 @@ function buildPoints(coords: readonly Coordinates[]): string {
     .join(" ");
 }
 
+function shortVehicleCode(callsign: string): string {
+  const parts = callsign.split("-");
+  if (parts.length >= 2) {
+    return `${parts[0]?.slice(0, 3) ?? "V"}-${parts[1]?.slice(0, 3) ?? ""}`;
+  }
+  return callsign.slice(0, 6);
+}
+
 interface DispatchMapSvgFallbackProps {
-  viewBox: string;
+  zoomLevel: number;
+  panOffset: { x: number; y: number };
+  onPanChange: (next: { x: number; y: number }) => void;
   mapMode: MapDisplayMode;
   liveTraffic: boolean;
   showHazards: boolean;
@@ -67,14 +77,21 @@ interface DispatchMapSvgFallbackProps {
   selectedRequestId: string | null;
   searchLower: string;
   customPinCoord: Coordinates | null;
+  onSelectHazard?: (feed: WeatherHazardFeed) => void;
+  onSelectClosure?: (closure: RoadClosure & { hazardTitle: string }) => void;
+  onSelectSupplier?: (supplier: SupplierWarehouse) => void;
+  onSelectVehicle?: (vehicle: VehicleTelemetry) => void;
+  onSelectRequest?: (requestId: string) => void;
 }
 
 /**
- * Clean daylight cartographic vector fallback map rendered on white/slate surfaces
- * whenever no Google Maps JavaScript API key is connected.
+ * Interactive daylight cartographic vector map with drag-to-pan, clean non-overlapping
+ * compact pins, and clickable entities for immediate inspection.
  */
 export function DispatchMapSvgFallback({
-  viewBox,
+  zoomLevel,
+  panOffset,
+  onPanChange,
   mapMode,
   liveTraffic,
   showHazards,
@@ -90,20 +107,90 @@ export function DispatchMapSvgFallback({
   selectedRequestId,
   searchLower,
   customPinCoord,
+  onSelectHazard,
+  onSelectClosure,
+  onSelectSupplier,
+  onSelectVehicle,
+  onSelectRequest,
 }: DispatchMapSvgFallbackProps): React.ReactElement {
+  const dragStartRef = useRef<{ x: number; y: number; panX: number; panY: number } | null>(
+    null,
+  );
+  const [dragging, setDragging] = useState(false);
+
+  const w = SVG_WIDTH / zoomLevel;
+  const h = SVG_HEIGHT / zoomLevel;
+  const minX = (SVG_WIDTH - w) / 2 + panOffset.x;
+  const minY = (SVG_HEIGHT - h) / 2 + panOffset.y;
+  const viewBox = `${minX} ${minY} ${w} ${h}`;
+
   const palette =
     mapMode === "hybrid"
-      ? { bg: "#eef3f8", block: "#dfe8f0", road: "#ffffff", roadStroke: "#cbd5e1", river: "#bfdbfe", grid: "#e2e8f0" }
+      ? {
+          bg: "#eef4f8",
+          block: "#dfe9f1",
+          road: "#ffffff",
+          roadStroke: "#cbd5e1",
+          river: "#bfdbfe",
+          grid: "#e2eaf0",
+        }
       : mapMode === "terrain"
-        ? { bg: "#f1f5ef", block: "#e1ebe0", road: "#ffffff", roadStroke: "#cbd5e1", river: "#bae6fd", grid: "#e2e8dc" }
-        : { bg: "#f8fafc", block: "#edf2f7", road: "#ffffff", roadStroke: "#cbd5e1", river: "#dbeafe", grid: "#e2e8f0" };
+        ? {
+            bg: "#f2f6ef",
+            block: "#e2ece0",
+            road: "#ffffff",
+            roadStroke: "#cbd5e1",
+            river: "#bae6fd",
+            grid: "#e3eadc",
+          }
+        : {
+            bg: "#f8fafc",
+            block: "#edf2f7",
+            road: "#ffffff",
+            roadStroke: "#cbd5e1",
+            river: "#dbeafe",
+            grid: "#e2e8f0",
+          };
+
+  function handlePointerDown(e: React.PointerEvent<SVGSVGElement>): void {
+    dragStartRef.current = {
+      x: e.clientX,
+      y: e.clientY,
+      panX: panOffset.x,
+      panY: panOffset.y,
+    };
+    setDragging(true);
+  }
+
+  function handlePointerMove(e: React.PointerEvent<SVGSVGElement>): void {
+    const start = dragStartRef.current;
+    if (!start) return;
+    const scale = 1 / zoomLevel;
+    const dx = (e.clientX - start.x) * scale;
+    const dy = (e.clientY - start.y) * scale;
+    onPanChange({
+      x: Math.max(-220, Math.min(220, start.panX - dx)),
+      y: Math.max(-160, Math.min(160, start.panY - dy)),
+    });
+  }
+
+  function handlePointerUp(): void {
+    dragStartRef.current = null;
+    setDragging(false);
+  }
 
   return (
     <svg
       role="img"
-      aria-label="Light cartographic tactical disaster logistics map displaying flood inundation polygons, roadblocks, supplier hubs, fleet vehicles, and safe detour corridors"
+      aria-label="Interactive daylight cartographic disaster logistics map displaying flood zones, roadblocks, supplier hubs, fleet vehicles, and safe detour corridors"
       viewBox={viewBox}
-      className="h-[500px] min-h-[470px] w-full select-none"
+      onPointerDown={handlePointerDown}
+      onPointerMove={handlePointerMove}
+      onPointerUp={handlePointerUp}
+      onPointerLeave={handlePointerUp}
+      className={`h-[520px] min-h-[480px] w-full select-none ${
+        dragging ? "cursor-grabbing" : "cursor-grab"
+      }`}
     >
       <defs>
         <pattern id="sector-grid-light" width="44" height="44" patternUnits="userSpaceOnUse">
@@ -125,17 +212,17 @@ export function DispatchMapSvgFallback({
       <rect width={SVG_WIDTH} height={SVG_HEIGHT} fill={palette.bg} />
       <rect width={SVG_WIDTH} height={SVG_HEIGHT} fill="url(#sector-grid-light)" />
 
-      {/* City sector blocks */}
+      {/* Urban Sector Blocks */}
       <g fill={palette.block} opacity="0.9">
-        <rect x="45" y="55" width="130" height="82" rx="8" />
-        <rect x="200" y="48" width="150" height="70" rx="8" />
-        <rect x="405" y="65" width="160" height="90" rx="8" />
-        <rect x="595" y="85" width="130" height="100" rx="8" />
-        <rect x="65" y="295" width="145" height="95" rx="8" />
-        <rect x="520" y="305" width="175" height="95" rx="8" />
+        <rect x="42" y="52" width="132" height="84" rx="10" />
+        <rect x="200" y="46" width="150" height="72" rx="10" />
+        <rect x="405" y="65" width="160" height="90" rx="10" />
+        <rect x="595" y="85" width="130" height="100" rx="10" />
+        <rect x="65" y="295" width="145" height="95" rx="10" />
+        <rect x="520" y="305" width="175" height="95" rx="10" />
       </g>
 
-      {/* Bayou waterway */}
+      {/* Bayou Waterway */}
       <path
         d="M 10 215 Q 160 165 280 235 T 510 225 T 770 285"
         fill="none"
@@ -148,18 +235,18 @@ export function DispatchMapSvgFallback({
         fill="none"
         stroke="#60a5fa"
         strokeOpacity="0.45"
-        strokeWidth="1.8"
+        strokeWidth="1.6"
         strokeDasharray="8 6"
       />
 
-      {/* Primary road corridors */}
-      <g stroke={palette.roadStroke} strokeWidth="7" strokeLinecap="round">
+      {/* Primary Arterials */}
+      <g stroke={palette.roadStroke} strokeWidth="7.5" strokeLinecap="round">
         <line x1="20" y1="120" x2="760" y2="140" />
         <line x1="40" y1="360" x2="740" y2="330" />
         <line x1="220" y1="20" x2="255" y2="480" />
         <line x1="510" y1="20" x2="480" y2="480" />
       </g>
-      <g stroke={palette.road} strokeWidth="4.5" strokeLinecap="round">
+      <g stroke={palette.road} strokeWidth="5" strokeLinecap="round">
         <line x1="20" y1="120" x2="760" y2="140" />
         <line x1="40" y1="360" x2="740" y2="330" />
         <line x1="220" y1="20" x2="255" y2="480" />
@@ -167,14 +254,14 @@ export function DispatchMapSvgFallback({
       </g>
 
       {liveTraffic && (
-        <g stroke="#10b981" strokeOpacity="0.6" strokeWidth="2.5">
+        <g stroke="#10b981" strokeOpacity="0.55" strokeWidth="2.5">
           <line x1="20" y1="120" x2="290" y2="127" />
           <line x1="510" y1="133" x2="760" y2="140" />
           <line x1="40" y1="360" x2="310" y2="348" />
         </g>
       )}
 
-      {/* Flood & Hazard Polygons */}
+      {/* Flood & Cyclone Polygons (Click to inspect, minimal label inside polygon corner) */}
       {showHazards &&
         weatherFeeds.map((feed) => {
           const pts = buildPoints(feed.polygon);
@@ -182,72 +269,49 @@ export function DispatchMapSvgFallback({
           const labelPos = first ? projectCoord(first) : { x: 140, y: 140 };
           const isCritical = feed.severity === "CRITICAL";
           return (
-            <g key={feed.id}>
+            <g
+              key={feed.id}
+              onClick={() => onSelectHazard?.(feed)}
+              className="cursor-pointer"
+            >
               <polygon
                 points={pts}
-                fill={isCritical ? "rgba(225, 29, 72, 0.16)" : "rgba(217, 119, 6, 0.16)"}
+                fill={isCritical ? "rgba(225, 29, 72, 0.14)" : "rgba(217, 119, 6, 0.14)"}
                 stroke={isCritical ? "#e11d48" : "#d97706"}
-                strokeWidth="2.2"
+                strokeWidth="2"
                 strokeDasharray={feed.confidenceScore < 0.75 ? "6 4" : undefined}
               />
               <rect
-                x={labelPos.x + 4}
-                y={labelPos.y - 21}
-                width={Math.min(205, feed.title.length * 6.4 + 16)}
-                height="18"
-                rx="5"
-                fill="#ffffff"
+                x={labelPos.x + 6}
+                y={labelPos.y + 6}
+                width="80"
+                height="16"
+                rx="4"
+                fill="rgba(255,255,255,0.92)"
                 stroke={isCritical ? "#fda4af" : "#fcd34d"}
-                strokeWidth="1"
+                strokeWidth="0.9"
               />
               <text
                 x={labelPos.x + 11}
-                y={labelPos.y - 9}
+                y={labelPos.y + 17}
                 fill={isCritical ? "#9f1239" : "#92400e"}
-                fontSize="9.5"
+                fontSize="8.5"
                 fontWeight="700"
               >
-                {feed.title.slice(0, 30)}
+                {feed.id}
               </text>
             </g>
           );
         })}
 
-      {/* Road Closures */}
-      {showHazards &&
-        roadClosures.map((closure) => {
-          const pt = projectCoord(closure.coordinates);
-          return (
-            <g key={closure.id} transform={`translate(${pt.x}, ${pt.y})`}>
-              <polygon points="0,-11 10,8 -10,8" fill="#e11d48" stroke="#ffffff" strokeWidth="1.6" />
-              <text x="0" y="5" textAnchor="middle" fill="#ffffff" fontSize="9.5" fontWeight="bold">
-                !
-              </text>
-              <rect
-                x="13"
-                y="-9"
-                width="124"
-                height="18"
-                rx="4"
-                fill="#ffffff"
-                stroke="#fecdd3"
-                strokeWidth="1"
-              />
-              <text x="18" y="3" fill="#9f1239" fontSize="9" fontWeight="700">
-                {closure.name.slice(0, 20)}
-              </text>
-            </g>
-          );
-        })}
-
-      {/* Drone Corridor */}
+      {/* Drone Corridor & Marker */}
       {droneReconActive && (
         <g>
           <polyline
             points={buildPoints(DRONE_CORRIDOR_PATH)}
             fill="none"
             stroke="#7c3aed"
-            strokeWidth="2.2"
+            strokeWidth="2"
             strokeDasharray="6 4"
           />
           {(() => {
@@ -255,27 +319,14 @@ export function DispatchMapSvgFallback({
             return (
               <g transform={`translate(${dp.x}, ${dp.y})`}>
                 <polygon
-                  points="0,0 42,48 -38,56"
-                  fill="rgba(124, 58, 237, 0.14)"
+                  points="0,0 38,44 -34,50"
+                  fill="rgba(124, 58, 237, 0.12)"
                   stroke="#a78bfa"
                   strokeWidth="1"
                 />
-                <circle r="9" fill="#7c3aed" stroke="#ffffff" strokeWidth="2" />
-                <text y="3" textAnchor="middle" fill="#ffffff" fontSize="8.5" fontWeight="bold">
+                <circle r="8.5" fill="#7c3aed" stroke="#ffffff" strokeWidth="2" />
+                <text y="3" textAnchor="middle" fill="#ffffff" fontSize="8" fontWeight="bold">
                   D1
-                </text>
-                <rect
-                  x="12"
-                  y="-10"
-                  width="112"
-                  height="18"
-                  rx="4"
-                  fill="#ffffff"
-                  stroke="#ddd6fe"
-                  strokeWidth="1"
-                />
-                <text x="18" y="2" fill="#5b21b6" fontSize="9" fontWeight="700">
-                  DRONE-01 RECON
                 </text>
               </g>
             );
@@ -283,7 +334,7 @@ export function DispatchMapSvgFallback({
         </g>
       )}
 
-      {/* Routes & Detours */}
+      {/* Routes & Destination Pins (De-cluttered: full label only when selected/matched!) */}
       {showRoutes &&
         requests.map((req) => {
           const isSelected = req.id === selectedRequestId;
@@ -295,16 +346,21 @@ export function DispatchMapSvgFallback({
             `${req.id} ${req.title} ${req.recipientName}`.toLowerCase().includes(searchLower);
           const hasDetour =
             detour && detour.length >= 2 && req.avoidedHazards && req.avoidedHazards.length > 0;
+          const showLabel = isSelected || matchesSearch || zoomLevel >= 1.45;
 
           return (
-            <g key={`route-${req.id}`}>
+            <g
+              key={`route-${req.id}`}
+              onClick={() => onSelectRequest?.(req.id)}
+              className="cursor-pointer"
+            >
               {hasDetour && direct && direct.length >= 2 && (
                 <polyline
                   points={buildPoints(direct)}
                   fill="none"
                   stroke="#f43f5e"
-                  strokeOpacity="0.6"
-                  strokeWidth="1.8"
+                  strokeOpacity="0.45"
+                  strokeWidth="1.6"
                   strokeDasharray="5 5"
                 />
               )}
@@ -314,17 +370,17 @@ export function DispatchMapSvgFallback({
                     points={buildPoints(detour)}
                     fill="none"
                     stroke="#0284c7"
-                    strokeOpacity="0.18"
-                    strokeWidth={isSelected || matchesSearch ? 9 : 6}
+                    strokeOpacity={isSelected ? 0.24 : 0.12}
+                    strokeWidth={isSelected || matchesSearch ? 9 : 5}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                   />
                   <polyline
                     points={buildPoints(detour)}
                     fill="none"
-                    stroke={isSelected || matchesSearch ? "#0284c7" : "#0ea5e9"}
+                    stroke={isSelected || matchesSearch ? "#0284c7" : "#38bdf8"}
                     strokeOpacity={isSelected || matchesSearch ? 1 : 0.85}
-                    strokeWidth={isSelected || matchesSearch ? 3.5 : 2.5}
+                    strokeWidth={isSelected || matchesSearch ? 3.5 : 2.2}
                     strokeLinecap="round"
                     strokeLinejoin="round"
                     markerEnd="url(#detour-arrow-light)"
@@ -334,42 +390,72 @@ export function DispatchMapSvgFallback({
               <circle
                 cx={dest.x}
                 cy={dest.y}
-                r={isSelected || matchesSearch ? 7.5 : 5.5}
+                r={isSelected || matchesSearch ? 9 : 7}
                 fill={req.priorityRank === 1 ? "#e11d48" : "#7c3aed"}
                 stroke="#ffffff"
                 strokeWidth="2"
               />
-              <rect
-                x={dest.x + 8}
-                y={dest.y - 8}
-                width={Math.min(138, (`${req.id}: ${req.recipientName}`).length * 5.2 + 12)}
-                height="16"
-                rx="4"
-                fill="rgba(255,255,255,0.92)"
-                stroke="#e2e8f0"
-                strokeWidth="0.8"
-              />
               <text
-                x={dest.x + 13}
+                x={dest.x}
                 y={dest.y + 3}
-                fill="#0f172a"
-                fontSize="9.5"
-                fontWeight={isSelected ? "700" : "600"}
+                textAnchor="middle"
+                fill="#ffffff"
+                fontSize="7.5"
+                fontWeight="700"
               >
-                {req.id}: {req.recipientName.slice(0, 17)}
+                {req.id.replace("REQ-00", "R").replace("REQ-", "R")}
+              </text>
+              {showLabel && (
+                <g transform={`translate(${dest.x + 11}, ${dest.y - 9})`}>
+                  <rect
+                    width={Math.min(148, req.recipientName.length * 5.3 + 14)}
+                    height="17"
+                    rx="5"
+                    fill="#ffffff"
+                    stroke="#0284c7"
+                    strokeWidth="1"
+                  />
+                  <text x="6" y="11.5" fill="#0f172a" fontSize="9" fontWeight="700">
+                    {req.recipientName.slice(0, 22)}
+                  </text>
+                </g>
+              )}
+            </g>
+          );
+        })}
+
+      {/* Road Closures (Compact triangle pins) */}
+      {showHazards &&
+        roadClosures.map((closure) => {
+          const pt = projectCoord(closure.coordinates);
+          return (
+            <g
+              key={closure.id}
+              transform={`translate(${pt.x}, ${pt.y - 14})`}
+              onClick={() => onSelectClosure?.(closure)}
+              className="cursor-pointer"
+            >
+              <polygon points="0,-10 9,7 -9,7" fill="#e11d48" stroke="#ffffff" strokeWidth="1.6" />
+              <text x="0" y="4.5" textAnchor="middle" fill="#ffffff" fontSize="9" fontWeight="bold">
+                !
               </text>
             </g>
           );
         })}
 
-      {/* Supplier Hubs */}
+      {/* Supplier Hubs (Crisp Green Square Pins) */}
       {showSuppliers &&
         suppliers.map((sup) => {
           const pt = projectCoord(sup.coordinates);
           const matchesSearch =
             Boolean(searchLower) && `${sup.id} ${sup.name}`.toLowerCase().includes(searchLower);
           return (
-            <g key={sup.id} transform={`translate(${pt.x}, ${pt.y})`}>
+            <g
+              key={sup.id}
+              transform={`translate(${pt.x}, ${pt.y})`}
+              onClick={() => onSelectSupplier?.(sup)}
+              className="cursor-pointer"
+            >
               <circle r={matchesSearch ? 15 : 12} fill="rgba(5, 150, 105, 0.16)" />
               <rect
                 x="-9"
@@ -381,61 +467,71 @@ export function DispatchMapSvgFallback({
                 stroke="#ffffff"
                 strokeWidth="2"
               />
-              <text x="0" y="3.5" textAnchor="middle" fill="#ffffff" fontSize="9.5" fontWeight="bold">
+              <text x="0" y="3.5" textAnchor="middle" fill="#ffffff" fontSize="9" fontWeight="bold">
                 H
               </text>
               <rect
-                x="12"
-                y="-8"
-                width="74"
-                height="16"
+                x="11"
+                y="-15"
+                width="56"
+                height="14"
                 rx="4"
-                fill="#ffffff"
+                fill="rgba(255,255,255,0.94)"
                 stroke="#a7f3d0"
-                strokeWidth="1"
+                strokeWidth="0.9"
               />
-              <text x="16" y="3" fill="#065f46" fontSize="9" fontWeight="700">
+              <text x="15" y="-5" fill="#065f46" fontSize="8" fontWeight="700">
                 {sup.id}
               </text>
             </g>
           );
         })}
 
-      {/* Vehicles */}
+      {/* Fleet Vehicles (Compact Blue/Amber Dots with short code) */}
       {showVehicles &&
         vehicles.map((veh) => {
           const pt = projectCoord(veh.coordinates);
           const isLowConf = veh.confidenceScore < 0.75;
+          const matchesSearch =
+            Boolean(searchLower) &&
+            `${veh.id} ${veh.callsign}`.toLowerCase().includes(searchLower);
           return (
-            <g key={veh.id} transform={`translate(${pt.x}, ${pt.y})`}>
+            <g
+              key={veh.id}
+              transform={`translate(${pt.x}, ${pt.y})`}
+              onClick={() => onSelectVehicle?.(veh)}
+              className="cursor-pointer"
+            >
               <circle
-                r="9"
+                r="8.5"
                 fill={isLowConf ? "#d97706" : "#2563eb"}
                 stroke="#ffffff"
                 strokeWidth="2"
               />
-              <text x="0" y="3" textAnchor="middle" fill="#ffffff" fontSize="8.5" fontWeight="bold">
+              <text x="0" y="3" textAnchor="middle" fill="#ffffff" fontSize="8" fontWeight="bold">
                 T
               </text>
-              <rect
-                x="11"
-                y="-14"
-                width={Math.min(115, veh.callsign.length * 5.8 + 10)}
-                height="15"
-                rx="4"
-                fill="#ffffff"
-                stroke={isLowConf ? "#fcd34d" : "#bfdbfe"}
-                strokeWidth="1"
-              />
-              <text
-                x="15"
-                y="-3.5"
-                fill={isLowConf ? "#92400e" : "#1e40af"}
-                fontSize="8.5"
-                fontWeight="700"
-              >
-                {veh.callsign}
-              </text>
+              {(matchesSearch || zoomLevel >= 1.25) && (
+                <g transform="translate(10, -8)">
+                  <rect
+                    width="48"
+                    height="14"
+                    rx="4"
+                    fill="rgba(255,255,255,0.95)"
+                    stroke={isLowConf ? "#fcd34d" : "#bfdbfe"}
+                    strokeWidth="0.9"
+                  />
+                  <text
+                    x="4"
+                    y="10"
+                    fill={isLowConf ? "#92400e" : "#1e40af"}
+                    fontSize="8"
+                    fontWeight="700"
+                  >
+                    {shortVehicleCode(veh.callsign)}
+                  </text>
+                </g>
+              )}
             </g>
           );
         })}
