@@ -6,7 +6,6 @@ import {
   AlertOctagon,
   Compass,
   Eye,
-  KeyRound,
   Layers,
   MapPin,
   Minus,
@@ -36,11 +35,14 @@ import type {
   WeatherHazardFeed,
 } from "@/schemas/logistics";
 import {
-  DispatchMapSvgFallback,
-  DRONE_CORRIDOR_PATH,
-  DRONE_RECON_POSITION,
+  DRONE_CORRIDOR_KARNATAKA,
+  DRONE_RECON_KARNATAKA,
+  KARNATAKA_CENTER,
+  KARNATAKA_DEFAULT_ZOOM,
+  KarnatakaMapCanvas,
+  mapToKarnatakaCoords,
   type MapDisplayMode,
-} from "./DispatchMapSvgFallback";
+} from "./KarnatakaMapCanvas";
 
 interface DispatchHazardMapProps {
   weatherFeeds: readonly WeatherHazardFeed[];
@@ -56,11 +58,30 @@ interface DispatchHazardMapProps {
   onSelectRequest?: (requestId: string) => void;
 }
 
-const DEFAULT_CENTER: Coordinates = { lat: 29.72, lng: -95.28 };
-const DEFAULT_GOOGLE_ZOOM = 10;
+const GOOGLE_DEFAULT_CENTER: Coordinates = { lat: 29.72, lng: -95.28 };
+const GOOGLE_DEFAULT_ZOOM = 10;
+
+const KARNATAKA_CITY_SEARCH: ReadonlyArray<{ name: string; lat: number; lng: number }> = [
+  { name: "bengaluru", lat: 12.9716, lng: 77.5946 },
+  { name: "bangalore", lat: 12.9716, lng: 77.5946 },
+  { name: "mysuru", lat: 12.2958, lng: 76.6394 },
+  { name: "mysore", lat: 12.2958, lng: 76.6394 },
+  { name: "mangaluru", lat: 12.9141, lng: 74.856 },
+  { name: "mangalore", lat: 12.9141, lng: 74.856 },
+  { name: "hubballi", lat: 15.3647, lng: 75.124 },
+  { name: "dharwad", lat: 15.4589, lng: 75.0078 },
+  { name: "belagavi", lat: 15.8497, lng: 74.4977 },
+  { name: "kalaburagi", lat: 17.3297, lng: 76.8343 },
+  { name: "shivamogga", lat: 13.9299, lng: 75.5681 },
+  { name: "ballari", lat: 15.1394, lng: 76.9214 },
+  { name: "bidar", lat: 17.9104, lng: 77.5199 },
+  { name: "karwar", lat: 14.8185, lng: 74.1416 },
+  { name: "kodagu", lat: 12.4244, lng: 75.7382 },
+  { name: "udupi", lat: 13.3409, lng: 74.7421 },
+];
 
 function getPolygonCentroid(coords: readonly Coordinates[]): Coordinates {
-  if (coords.length === 0) return DEFAULT_CENTER;
+  if (coords.length === 0) return GOOGLE_DEFAULT_CENTER;
   let latSum = 0;
   let lngSum = 0;
   for (const c of coords) {
@@ -138,9 +159,8 @@ interface SelectedMapEntity {
 }
 
 /**
- * Interactive Dispatch & Hazard Map supporting Daylight Google Maps Platform
- * (Satellite Hybrid, Road Map, Terrain, Live Traffic, Street View) and a crisp
- * draggable/clickable light vector map fallback.
+ * Interactive Dispatch & Hazard Map with a real default Karnataka map (Streets,
+ * Satellite, Terrain, Traffic, pan & zoom) and optional Google Maps Platform upgrade.
  */
 export function DispatchHazardMap({
   weatherFeeds,
@@ -151,7 +171,7 @@ export function DispatchHazardMap({
   droneReconActive,
   runtimeMapsKey,
   runtimeMapId,
-  onOpenKeyModal,
+  onOpenKeyModal: _onOpenKeyModal,
   onToggleDroneRecon,
   onSelectRequest,
 }: DispatchHazardMapProps): React.ReactElement {
@@ -176,11 +196,11 @@ export function DispatchHazardMap({
   const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
   const googleMapReady = Boolean(mapsApiKey) && loadedForKey === mapsApiKey;
 
-  const [mapMode, setMapMode] = useState<MapDisplayMode>("hybrid");
+  const [mapMode, setMapMode] = useState<MapDisplayMode>("roadmap");
   const [liveTraffic, setLiveTraffic] = useState(true);
   const [streetViewActive, setStreetViewActive] = useState(false);
-  const [zoomLevel, setZoomLevel] = useState(1);
-  const [panOffset, setPanOffset] = useState({ x: 0, y: 0 });
+  const [kaCenter, setKaCenter] = useState<Coordinates>(KARNATAKA_CENTER);
+  const [kaZoom, setKaZoom] = useState<number>(KARNATAKA_DEFAULT_ZOOM);
   const [showHazards, setShowHazards] = useState(true);
   const [showSuppliers, setShowSuppliers] = useState(true);
   const [showVehicles, setShowVehicles] = useState(true);
@@ -190,7 +210,7 @@ export function DispatchHazardMap({
   const [selectedEntity, setSelectedEntity] = useState<SelectedMapEntity | null>(null);
   const [showCoordsTable, setShowCoordsTable] = useState(false);
 
-  // Initialize persistent Light-Mode Google Map instance once per API key / mapId
+  // Initialize persistent Light-Mode Google Map when a Google Maps API key is provided
   useEffect(() => {
     if (!mapsApiKey || !mapContainerRef.current) {
       mapInstanceRef.current = null;
@@ -207,7 +227,7 @@ export function DispatchHazardMap({
         const libs = await loadGoogleMapsLibraries(mapsApiKey, () => {
           if (!cancelled) {
             setGoogleAuthError(
-              "Google Maps API key authentication failed or Maps JavaScript API is disabled. Switched to Vector Fallback.",
+              "Google Maps API key authentication failed. Showing default Karnataka map.",
             );
             setLoadedForKey(null);
           }
@@ -216,8 +236,8 @@ export function DispatchHazardMap({
         if (cancelled || !mapContainerRef.current) return;
 
         const map = new libs.mapsLib.Map(mapContainerRef.current, {
-          center: DEFAULT_CENTER,
-          zoom: DEFAULT_GOOGLE_ZOOM,
+          center: GOOGLE_DEFAULT_CENTER,
+          zoom: GOOGLE_DEFAULT_ZOOM,
           mapId: googleMapsMapId,
           mapTypeId: mapMode,
           colorScheme: libs.coreLib.ColorScheme.LIGHT,
@@ -253,7 +273,7 @@ export function DispatchHazardMap({
       } catch {
         if (!cancelled) {
           setGoogleAuthError(
-            "Unable to load Google Maps Platform script. Using Built-in Vector Map.",
+            "Unable to load Google Maps Platform script. Showing default Karnataka map.",
           );
           setLoadedForKey(null);
         }
@@ -277,15 +297,15 @@ export function DispatchHazardMap({
   }, [mapMode, liveTraffic, googleMapReady]);
 
   useEffect(() => {
-    const map = mapInstanceRef.current;
-    if (!map || !googleMapReady || !selectedRequestId) return;
+    if (!selectedRequestId) return;
     const req = requests.find((r) => r.id === selectedRequestId);
-    if (req) {
-      map.panTo(req.destination);
+    if (!req) return;
+    if (googleMapReady && mapInstanceRef.current) {
+      mapInstanceRef.current.panTo(req.destination);
     }
   }, [selectedRequestId, requests, googleMapReady]);
 
-  // Sync Polygons, Polylines, InfoWindows, and Custom AdvancedMarkerElement Pins
+  // Sync Google Maps Overlays when Google Maps is active
   useEffect(() => {
     const map = mapInstanceRef.current;
     const libs = libsRef.current;
@@ -340,16 +360,9 @@ export function DispatchHazardMap({
             [
               `Type: ${feed.hazardType.toUpperCase()} · Source: ${feed.source}`,
               `Confidence: ${Math.round(feed.confidenceScore * 100)}% · Freshness: ${freshness.status}`,
-              `Road Closures: ${feed.roadClosures.map((c) => c.name).join(", ") || "None"}`,
             ],
             strokeColor,
           );
-          setSelectedEntity({
-            kind: "HAZARD",
-            title: feed.title,
-            subtitle: `${feed.hazardType.toUpperCase()} · ${feed.severity} · Confidence ${Math.round(feed.confidenceScore * 100)}%`,
-            details: `Freshness: ${freshness.status} | Closures: ${feed.roadClosures.map((c) => c.name).join(", ") || "None"}`,
-          });
         });
 
         nextPolygons.push(polygon);
@@ -365,22 +378,6 @@ export function DispatchHazardMap({
             title: `Roadblock: ${closure.name}`,
             content: pin,
           });
-          marker.addListener("click", () => {
-            map.panTo(closure.coordinates);
-            openInfo(
-              closure.coordinates,
-              `Roadblock: ${closure.name}`,
-              [closure.reason, `Hazard: ${feed.title}`],
-              "#e11d48",
-              marker,
-            );
-            setSelectedEntity({
-              kind: "HAZARD",
-              title: closure.name,
-              subtitle: `Road Closure · ${feed.title}`,
-              details: closure.reason,
-            });
-          });
           nextMarkers.push(marker);
         }
       }
@@ -392,32 +389,14 @@ export function DispatchHazardMap({
         badge.className =
           "rounded-md border border-white bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white shadow-md cursor-pointer";
         badge.textContent = supplier.id;
-        const marker = new libs.markerLib.AdvancedMarkerElement({
-          map,
-          position: supplier.coordinates,
-          title: `${supplier.name} (${supplier.region})`,
-          content: badge,
-        });
-        marker.addListener("click", () => {
-          map.panTo(supplier.coordinates);
-          openInfo(
-            supplier.coordinates,
-            supplier.name,
-            [
-              `${supplier.region} · ${supplier.exactCoordinatesDisplay}`,
-              `Manager: ${supplier.managerName} | Contact: ${supplier.contactPhone}`,
-            ],
-            "#059669",
-            marker,
-          );
-          setSelectedEntity({
-            kind: "SUPPLIER",
-            title: supplier.name,
-            subtitle: `${supplier.region} · ${supplier.exactCoordinatesDisplay}`,
-            details: `Manager: ${supplier.managerName} | Phone: ${supplier.contactPhone}`,
-          });
-        });
-        nextMarkers.push(marker);
+        nextMarkers.push(
+          new libs.markerLib.AdvancedMarkerElement({
+            map,
+            position: supplier.coordinates,
+            title: `${supplier.name} (${supplier.region})`,
+            content: badge,
+          }),
+        );
       }
     }
 
@@ -432,35 +411,14 @@ export function DispatchHazardMap({
           ? "rounded-md border border-white bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-slate-950 shadow-md cursor-pointer"
           : "rounded-md border border-white bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-md cursor-pointer";
         badge.textContent = vehicle.callsign;
-        const marker = new libs.markerLib.AdvancedMarkerElement({
-          map,
-          position: vehicle.coordinates,
-          title: `${vehicle.callsign} (${vehicle.readiness})`,
-          content: badge,
-        });
-        marker.addListener("click", () => {
-          map.panTo(vehicle.coordinates);
-          openInfo(
-            vehicle.coordinates,
-            vehicle.callsign,
-            [
-              `${vehicle.clearanceType} · ${vehicle.readiness}`,
-              `Fuel: ${vehicle.fuelPct}% · Confidence: ${Math.round(vehicle.confidenceScore * 100)}%`,
-              insideHazard
-                ? "ALERT: Vehicle inside hazard perimeter!"
-                : `Driver: ${vehicle.driverName}`,
-            ],
-            isAlert ? "#d97706" : "#2563eb",
-            marker,
-          );
-          setSelectedEntity({
-            kind: "VEHICLE",
-            title: vehicle.callsign,
-            subtitle: `${vehicle.clearanceType} · ${vehicle.readiness}`,
-            details: `Fuel: ${vehicle.fuelPct}% | Confidence: ${Math.round(vehicle.confidenceScore * 100)}% | Driver: ${vehicle.driverName}`,
-          });
-        });
-        nextMarkers.push(marker);
+        nextMarkers.push(
+          new libs.markerLib.AdvancedMarkerElement({
+            map,
+            position: vehicle.coordinates,
+            title: `${vehicle.callsign} (${vehicle.readiness})`,
+            content: badge,
+          }),
+        );
       }
     }
 
@@ -503,41 +461,21 @@ export function DispatchHazardMap({
             ? "rounded-full border-2 border-white bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-md cursor-pointer"
             : "rounded-full border-2 border-white bg-violet-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-md cursor-pointer";
         destPin.textContent = req.id;
-        const destMarker = new libs.markerLib.AdvancedMarkerElement({
-          map,
-          position: req.destination,
-          title: `${req.id}: ${req.recipientName}`,
-          content: destPin,
-        });
-        destMarker.addListener("click", () => {
-          map.panTo(req.destination);
-          onSelectRequest?.(req.id);
-          openInfo(
-            req.destination,
-            `${req.id}: ${req.title}`,
-            [
-              `${req.recipientName} (${req.recipientCategory})`,
-              `Status: ${req.status} · ETA: ${req.etaMinutes ?? "--"}m`,
-              `Avoided: ${req.avoidedHazards?.join(", ") || "None"}`,
-            ],
-            "#0284c7",
-            destMarker,
-          );
-          setSelectedEntity({
-            kind: "REQUEST",
-            title: `${req.id}: ${req.title}`,
-            subtitle: `${req.recipientName} (${req.status})`,
-            details: `Avoided Hazards: ${req.avoidedHazards?.join(", ") || "None"} | ETA: ${req.etaMinutes ?? "--"}m`,
-          });
-        });
-        nextMarkers.push(destMarker);
+        nextMarkers.push(
+          new libs.markerLib.AdvancedMarkerElement({
+            map,
+            position: req.destination,
+            title: `${req.id}: ${req.recipientName}`,
+            content: destPin,
+          }),
+        );
       }
     }
 
     if (droneReconActive) {
       nextPolylines.push(
         new libs.mapsLib.Polyline({
-          path: DRONE_CORRIDOR_PATH,
+          path: [...DRONE_CORRIDOR_KARNATAKA],
           geodesic: true,
           strokeOpacity: 0,
           icons: [
@@ -561,23 +499,14 @@ export function DispatchHazardMap({
       dronePin.className =
         "rounded-md border border-white bg-violet-700 px-2 py-0.5 text-[10px] font-bold text-white shadow-md cursor-pointer";
       dronePin.textContent = "DRONE-01";
-      const droneMarker = new libs.markerLib.AdvancedMarkerElement({
-        map,
-        position: DRONE_RECON_POSITION,
-        title: "DRONE-01 RECON (ALT 120m / FLIR ACTIVE)",
-        content: dronePin,
-      });
-      droneMarker.addListener("click", () => {
-        map.panTo(DRONE_RECON_POSITION);
-        openInfo(
-          DRONE_RECON_POSITION,
-          "DRONE-01 RECON",
-          ["ALT: 120m · HD 4K · BAT: 82%", "Status: FLIR Thermal Scan Active"],
-          "#7c3aed",
-          droneMarker,
-        );
-      });
-      nextMarkers.push(droneMarker);
+      nextMarkers.push(
+        new libs.markerLib.AdvancedMarkerElement({
+          map,
+          position: DRONE_RECON_KARNATAKA,
+          title: "DRONE-01 RECON (ALT 120m / FLIR ACTIVE)",
+          content: dronePin,
+        }),
+      );
     }
 
     if (customPinCoord) {
@@ -630,10 +559,20 @@ export function DispatchHazardMap({
   const usingGoogleMapsLive = Boolean(mapsApiKey) && !googleAuthError;
   const searchLower = mapSearch.trim().toLowerCase();
 
+  function panDefaultMap(coord: Coordinates, targetZoom?: number): void {
+    const mapped = mapToKarnatakaCoords(coord);
+    setKaCenter(mapped);
+    if (targetZoom !== undefined) {
+      setKaZoom(targetZoom);
+    }
+  }
+
   function selectHazardEntity(feed: WeatherHazardFeed): void {
     const center = getPolygonCentroid(feed.polygon);
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       mapInstanceRef.current.panTo(center);
+    } else {
+      panDefaultMap(center);
     }
     const freshness = evaluateFreshness(feed.timestamp, feed.confidenceScore);
     setSelectedEntity({
@@ -645,6 +584,9 @@ export function DispatchHazardMap({
   }
 
   function selectClosureEntity(closure: RoadClosure & { hazardTitle: string }): void {
+    if (!usingGoogleMapsLive) {
+      panDefaultMap(closure.coordinates);
+    }
     setSelectedEntity({
       kind: "HAZARD",
       title: closure.name,
@@ -656,6 +598,8 @@ export function DispatchHazardMap({
   function selectSupplierEntity(sup: SupplierWarehouse): void {
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       mapInstanceRef.current.panTo(sup.coordinates);
+    } else {
+      panDefaultMap(sup.coordinates);
     }
     setSelectedEntity({
       kind: "SUPPLIER",
@@ -668,6 +612,8 @@ export function DispatchHazardMap({
   function selectVehicleEntity(veh: VehicleTelemetry): void {
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       mapInstanceRef.current.panTo(veh.coordinates);
+    } else {
+      panDefaultMap(veh.coordinates);
     }
     setSelectedEntity({
       kind: "VEHICLE",
@@ -683,6 +629,8 @@ export function DispatchHazardMap({
     if (!req) return;
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       mapInstanceRef.current.panTo(req.destination);
+    } else {
+      panDefaultMap(req.destination);
     }
     setSelectedEntity({
       kind: "REQUEST",
@@ -694,44 +642,44 @@ export function DispatchHazardMap({
 
   function handleZoomIn(): void {
     if (usingGoogleMapsLive && mapInstanceRef.current) {
-      const curr = mapInstanceRef.current.getZoom() ?? DEFAULT_GOOGLE_ZOOM;
+      const curr = mapInstanceRef.current.getZoom() ?? GOOGLE_DEFAULT_ZOOM;
       mapInstanceRef.current.setZoom(Math.min(17, curr + 1));
     } else {
-      setZoomLevel((z) => Math.min(2.4, Math.round((z + 0.3) * 100) / 100));
+      setKaZoom((z) => Math.min(13, Math.round((z + 0.7) * 100) / 100));
     }
   }
 
   function handleZoomOut(): void {
     if (usingGoogleMapsLive && mapInstanceRef.current) {
-      const curr = mapInstanceRef.current.getZoom() ?? DEFAULT_GOOGLE_ZOOM;
-      mapInstanceRef.current.setZoom(Math.max(7, curr - 1));
+      const curr = mapInstanceRef.current.getZoom() ?? GOOGLE_DEFAULT_ZOOM;
+      mapInstanceRef.current.setZoom(Math.max(5, curr - 1));
     } else {
-      setZoomLevel((z) => Math.max(1, Math.round((z - 0.3) * 100) / 100));
+      setKaZoom((z) => Math.max(5.5, Math.round((z - 0.7) * 100) / 100));
     }
   }
 
   function handleResetMapView(): void {
     setCustomPinCoord(null);
-    setPanOffset({ x: 0, y: 0 });
     if (usingGoogleMapsLive && mapInstanceRef.current) {
-      mapInstanceRef.current.setCenter(DEFAULT_CENTER);
-      mapInstanceRef.current.setZoom(DEFAULT_GOOGLE_ZOOM);
+      mapInstanceRef.current.setCenter(GOOGLE_DEFAULT_CENTER);
+      mapInstanceRef.current.setZoom(GOOGLE_DEFAULT_ZOOM);
       mapInstanceRef.current.getStreetView().setVisible(false);
     } else {
-      setZoomLevel(1);
+      setKaCenter(KARNATAKA_CENTER);
+      setKaZoom(KARNATAKA_DEFAULT_ZOOM);
     }
   }
 
   function handleToggleStreetView(): void {
     if (!usingGoogleMapsLive || !mapInstanceRef.current) {
-      onOpenKeyModal?.();
+      _onOpenKeyModal?.();
       return;
     }
     const panorama = mapInstanceRef.current.getStreetView();
     const nextVisible = !panorama.getVisible();
     if (nextVisible) {
       const targetReq = requests.find((r) => r.id === selectedRequestId);
-      panorama.setPosition(targetReq?.destination ?? DEFAULT_CENTER);
+      panorama.setPosition(targetReq?.destination ?? GOOGLE_DEFAULT_CENTER);
     }
     panorama.setVisible(nextVisible);
     setStreetViewActive(nextVisible);
@@ -750,6 +698,8 @@ export function DispatchHazardMap({
       if (usingGoogleMapsLive && mapInstanceRef.current) {
         mapInstanceRef.current.panTo(parsedCoords);
         if (jumpZoom) mapInstanceRef.current.setZoom(13);
+      } else {
+        panDefaultMap(parsedCoords, jumpZoom ? 9.5 : undefined);
       }
       setSelectedEntity({
         kind: "COORDINATE",
@@ -763,6 +713,20 @@ export function DispatchHazardMap({
     setCustomPinCoord(null);
     const q = trimmed.toLowerCase();
 
+    const matchedCity = KARNATAKA_CITY_SEARCH.find((c) => c.name.includes(q));
+    if (matchedCity && !usingGoogleMapsLive) {
+      setCustomPinCoord({ lat: matchedCity.lat, lng: matchedCity.lng });
+      setKaCenter({ lat: matchedCity.lat, lng: matchedCity.lng });
+      if (jumpZoom) setKaZoom(9.5);
+      setSelectedEntity({
+        kind: "COORDINATE",
+        title: `${matchedCity.name.charAt(0).toUpperCase()}${matchedCity.name.slice(1)}, Karnataka`,
+        subtitle: `${matchedCity.lat.toFixed(4)}° N, ${matchedCity.lng.toFixed(4)}° E`,
+        details: "Centered Karnataka emergency logistics view on city.",
+      });
+      return;
+    }
+
     const matchedReq = requests.find((r) =>
       `${r.id} ${r.title} ${r.recipientName} ${r.destinationLabel}`
         .toLowerCase()
@@ -772,6 +736,8 @@ export function DispatchHazardMap({
       selectRequestEntity(matchedReq.id);
       if (usingGoogleMapsLive && mapInstanceRef.current && jumpZoom) {
         mapInstanceRef.current.setZoom(13);
+      } else if (!usingGoogleMapsLive && jumpZoom) {
+        setKaZoom(8.6);
       }
       return;
     }
@@ -783,6 +749,8 @@ export function DispatchHazardMap({
       selectSupplierEntity(matchedSup);
       if (usingGoogleMapsLive && mapInstanceRef.current && jumpZoom) {
         mapInstanceRef.current.setZoom(13);
+      } else if (!usingGoogleMapsLive && jumpZoom) {
+        setKaZoom(8.6);
       }
       return;
     }
@@ -794,6 +762,8 @@ export function DispatchHazardMap({
       selectVehicleEntity(matchedVeh);
       if (usingGoogleMapsLive && mapInstanceRef.current && jumpZoom) {
         mapInstanceRef.current.setZoom(13);
+      } else if (!usingGoogleMapsLive && jumpZoom) {
+        setKaZoom(8.6);
       }
     }
   }
@@ -803,14 +773,16 @@ export function DispatchHazardMap({
       aria-labelledby={headingId}
       className="flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
     >
-      {/* Clean Single-Row Map Header */}
+      {/* Tidy Map Header */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
         <div>
           <h2 id={headingId} className="text-sm font-bold text-slate-900">
             Interactive Dispatch &amp; Hazard Map
           </h2>
           <p className="text-xs text-slate-500">
-            Region B · Drag to pan or click any pin to inspect
+            {usingGoogleMapsLive
+              ? "Google Maps Live · Drag to pan or click any pin"
+              : "Karnataka Regional Map · Drag to pan or click any pin"}
           </p>
         </div>
 
@@ -818,31 +790,14 @@ export function DispatchHazardMap({
           className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
             usingGoogleMapsLive && googleMapReady
               ? "border-emerald-200 bg-emerald-50 text-emerald-800"
-              : "border-slate-200 bg-slate-100 text-slate-700"
+              : "border-sky-200 bg-sky-50 text-sky-800"
           }`}
         >
           {usingGoogleMapsLive && googleMapReady
             ? "Google Maps Live"
-            : "Built-in Vector Map"}
+            : "Karnataka · Live Map"}
         </span>
       </div>
-
-      {/* Slim Key Activation Banner when no Google Maps key is set */}
-      {!usingGoogleMapsLive && onOpenKeyModal && (
-        <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-200 bg-sky-50/80 px-3 py-2 text-xs">
-          <span className="text-sky-900">
-            Want real satellite &amp; street imagery? Connect your Google Maps API key.
-          </span>
-          <button
-            type="button"
-            onClick={onOpenKeyModal}
-            className="inline-flex items-center gap-1 rounded-lg bg-sky-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-sky-700"
-          >
-            <KeyRound className="h-3 w-3" aria-hidden="true" />
-            Connect Key
-          </button>
-        </div>
-      )}
 
       {googleAuthError && (
         <p
@@ -853,26 +808,13 @@ export function DispatchHazardMap({
         </p>
       )}
 
-      {/* Clean Mode & Layer Toolbar */}
+      {/* Single Tidy Mode & Layer Toolbar */}
       <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <div
           className="flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 bg-slate-50 p-1"
           role="group"
           aria-label="Map view modes"
         >
-          <button
-            type="button"
-            aria-pressed={mapMode === "hybrid"}
-            onClick={() => setMapMode("hybrid")}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-              mapMode === "hybrid"
-                ? "bg-white text-sky-700 shadow-xs"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <Satellite className="h-3.5 w-3.5" aria-hidden="true" />
-            Satellite
-          </button>
           <button
             type="button"
             aria-pressed={mapMode === "roadmap"}
@@ -885,6 +827,19 @@ export function DispatchHazardMap({
           >
             <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
             Streets
+          </button>
+          <button
+            type="button"
+            aria-pressed={mapMode === "hybrid"}
+            onClick={() => setMapMode("hybrid")}
+            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+              mapMode === "hybrid"
+                ? "bg-white text-sky-700 shadow-xs"
+                : "text-slate-600 hover:text-slate-900"
+            }`}
+          >
+            <Satellite className="h-3.5 w-3.5" aria-hidden="true" />
+            Satellite
           </button>
           <button
             type="button"
@@ -909,21 +864,23 @@ export function DispatchHazardMap({
             }`}
           >
             <Activity className="h-3.5 w-3.5" aria-hidden="true" />
-            Traffic
+            Corridors
           </button>
-          <button
-            type="button"
-            aria-pressed={streetViewActive}
-            onClick={handleToggleStreetView}
-            className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
-              streetViewActive
-                ? "bg-violet-50 text-violet-800"
-                : "text-slate-600 hover:text-slate-900"
-            }`}
-          >
-            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
-            Street View
-          </button>
+          {usingGoogleMapsLive && (
+            <button
+              type="button"
+              aria-pressed={streetViewActive}
+              onClick={handleToggleStreetView}
+              className={`inline-flex items-center gap-1 rounded-lg px-2.5 py-1 text-xs font-semibold transition ${
+                streetViewActive
+                  ? "bg-violet-50 text-violet-800"
+                  : "text-slate-600 hover:text-slate-900"
+              }`}
+            >
+              <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+              Street View
+            </button>
+          )}
         </div>
 
         <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Map layer toggles">
@@ -1001,7 +958,7 @@ export function DispatchHazardMap({
               setMapSearch(e.target.value);
               locateMatchingNodeOrCoords(e.target.value, false);
             }}
-            placeholder="Find hub, hospital, or lat, lng..."
+            placeholder="Search Bengaluru, hub, or lat, lng..."
             className="w-full bg-transparent px-1 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
           />
           <button
@@ -1018,7 +975,7 @@ export function DispatchHazardMap({
           <div
             role="region"
             aria-label="Live Drone-01 aerial recon feed"
-            className="absolute top-3 right-3 z-10 w-48 overflow-hidden rounded-xl border border-slate-200 bg-white/95 shadow-lg backdrop-blur-md"
+            className="absolute top-3 right-3 z-10 w-44 overflow-hidden rounded-xl border border-slate-200 bg-white/95 shadow-lg backdrop-blur-md"
           >
             <div className="flex items-center justify-between border-b border-slate-100 bg-white px-2.5 py-1 text-[11px] font-semibold text-slate-800">
               <span className="flex items-center gap-1.5">
@@ -1036,7 +993,7 @@ export function DispatchHazardMap({
                 </button>
               )}
             </div>
-            <div className="relative h-16 bg-slate-900 p-1.5">
+            <div className="relative h-14 bg-slate-900 p-1.5">
               <svg aria-hidden="true" viewBox="0 0 200 70" className="h-full w-full rounded border border-slate-700">
                 <rect width="200" height="70" fill="#0e1c26" />
                 <path d="M 0 42 Q 65 28 130 40 T 200 32 L 200 70 L 0 70 Z" fill="#183850" />
@@ -1044,7 +1001,7 @@ export function DispatchHazardMap({
                 <circle cx="100" cy="36" r="16" fill="none" stroke="#38bdf8" strokeDasharray="3 2" />
                 <path d="M 94 36 L 106 36 M 100 30 L 100 42" stroke="#38bdf8" strokeWidth="1.2" />
               </svg>
-              <span className="absolute top-2.5 right-2.5 rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
+              <span className="absolute top-2 right-2 rounded bg-rose-600 px-1 py-0.5 font-mono text-[8px] font-bold text-white">
                 FLIR
               </span>
             </div>
@@ -1137,7 +1094,7 @@ export function DispatchHazardMap({
           </button>
         </div>
 
-        {/* Map Canvas */}
+        {/* Map Canvas: Google Maps when key present, Real Karnataka Map by default */}
         {usingGoogleMapsLive ? (
           <div
             ref={mapContainerRef}
@@ -1146,10 +1103,11 @@ export function DispatchHazardMap({
             aria-label="Google Maps daylight live hazard and dispatch canvas"
           />
         ) : (
-          <DispatchMapSvgFallback
-            zoomLevel={zoomLevel}
-            panOffset={panOffset}
-            onPanChange={setPanOffset}
+          <KarnatakaMapCanvas
+            center={kaCenter}
+            zoom={kaZoom}
+            onCenterChange={setKaCenter}
+            onZoomChange={setKaZoom}
             mapMode={mapMode}
             liveTraffic={liveTraffic}
             showHazards={showHazards}

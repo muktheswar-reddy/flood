@@ -5,7 +5,7 @@ const contentSecurityPolicy = [
   "script-src 'self' 'unsafe-inline' 'unsafe-eval' blob: https://maps.googleapis.com https://maps.gstatic.com",
   "worker-src 'self' blob:",
   "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-  "img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.googleusercontent.com https://*.ggpht.com",
+  "img-src 'self' data: blob: https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.googleusercontent.com https://*.ggpht.com https://*.basemaps.cartocdn.com https://server.arcgisonline.com",
   "font-src 'self' https://fonts.gstatic.com",
   "connect-src 'self' https://*.googleapis.com https://*.gstatic.com https://*.google.com https://*.firebaseio.com https://identitytoolkit.googleapis.com https://firestore.googleapis.com",
   "object-src 'none'",
