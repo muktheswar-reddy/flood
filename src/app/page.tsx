@@ -9,7 +9,7 @@ import { isGeminiConfigured } from "@/services/geminiService";
 // Deterministic SSR baseline timestamp avoids hydration mismatches across server & client
 const SSR_BASELINE_MS = Date.parse("2026-12-10T12:30:00.000Z");
 
-export default function HomePage() {
+export default function HomePage(): React.ReactElement {
   const baselineState = redactSwarmStateForRole(
     createInitialSwarmState(SSR_BASELINE_MS),
     "Operator",

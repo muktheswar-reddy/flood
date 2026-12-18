@@ -4,6 +4,7 @@ import {
   processReliefRequestInSwarm,
 } from "@/agents/orchestrator";
 import { verifyAuditChain } from "@/lib/cryptoHash";
+import { resolveSwarmStateWithFallback } from "@/lib/stateFallback";
 import {
   canMutateForRole,
   checkRateLimit,
@@ -51,7 +52,12 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   try {
     const actor = request.headers.get("x-user-actor")?.trim() || `${role}-Commander`;
-    const result = await processReliefRequestInSwarm(parsed.data, actor, role);
+    const rawFallback =
+      typeof body === "object" && body !== null && "clientState" in body
+        ? (body as { clientState?: unknown }).clientState
+        : undefined;
+    const baseState = resolveSwarmStateWithFallback(rawFallback);
+    const result = await processReliefRequestInSwarm(parsed.data, actor, role, baseState);
     const redactedState = redactSwarmStateForRole(result.state, role);
     const kpis = computeSwarmKpis(redactedState);
     const chainStatus = verifyAuditChain(redactedState.auditLog);

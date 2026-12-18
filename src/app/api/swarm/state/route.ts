@@ -8,24 +8,16 @@ import {
   resolveUserRoleFromHeader,
   safeApiError,
 } from "@/lib/security";
+import { resolveSwarmStateWithFallback } from "@/lib/stateFallback";
+import type { SwarmState, UserRole } from "@/schemas/logistics";
 import {
   isFirebaseConfigured,
   verifyFirebaseRbacSession,
 } from "@/services/firebaseService";
 import { isGeminiConfigured } from "@/services/geminiService";
 
-export async function GET(request: Request): Promise<NextResponse> {
-  const rate = checkRateLimit(getClientRateLimitKey(request, "state"), 180, 60_000);
-  if (!rate.allowed) {
-    return safeApiError(429, "Rate limit exceeded", "RATE_LIMITED");
-  }
-
-  const url = new URL(request.url);
-  const roleParam = url.searchParams.get("role") ?? request.headers.get("x-user-role");
-  const role = resolveUserRoleFromHeader(roleParam);
+function buildStateResponse(role: UserRole, rawState: SwarmState): NextResponse {
   const rbacSession = verifyFirebaseRbacSession(role);
-
-  const rawState = getOrInitSwarmState();
   const redactedState = redactSwarmStateForRole(rawState, role);
   const kpis = computeSwarmKpis(redactedState);
   const chainStatus = verifyAuditChain(redactedState.auditLog);
@@ -43,4 +35,42 @@ export async function GET(request: Request): Promise<NextResponse> {
     },
     state: redactedState,
   });
+}
+
+export async function GET(request: Request): Promise<NextResponse> {
+  const rate = checkRateLimit(getClientRateLimitKey(request, "state"), 180, 60_000);
+  if (!rate.allowed) {
+    return safeApiError(429, "Rate limit exceeded", "RATE_LIMITED");
+  }
+
+  const url = new URL(request.url);
+  const roleParam = url.searchParams.get("role") ?? request.headers.get("x-user-role");
+  const role = resolveUserRoleFromHeader(roleParam);
+  return buildStateResponse(role, getOrInitSwarmState());
+}
+
+export async function POST(request: Request): Promise<NextResponse> {
+  const rate = checkRateLimit(getClientRateLimitKey(request, "state"), 180, 60_000);
+  if (!rate.allowed) {
+    return safeApiError(429, "Rate limit exceeded", "RATE_LIMITED");
+  }
+
+  let body: unknown;
+  try {
+    body = await request.json();
+  } catch {
+    body = {};
+  }
+
+  const bodyObj =
+    typeof body === "object" && body !== null
+      ? (body as { role?: unknown; clientState?: unknown })
+      : {};
+  const roleParam =
+    typeof bodyObj.role === "string"
+      ? bodyObj.role
+      : request.headers.get("x-user-role");
+  const role = resolveUserRoleFromHeader(roleParam);
+  const rawState = resolveSwarmStateWithFallback(bodyObj.clientState);
+  return buildStateResponse(role, rawState);
 }

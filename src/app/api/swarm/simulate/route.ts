@@ -7,6 +7,7 @@ import {
   triggerScarceMedicalSimulation,
 } from "@/agents/orchestrator";
 import { verifyAuditChain } from "@/lib/cryptoHash";
+import { resolveSwarmStateWithFallback } from "@/lib/stateFallback";
 import {
   canMutateForRole,
   checkRateLimit,
@@ -54,24 +55,32 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   try {
     const actor = request.headers.get("x-user-actor")?.trim() || `${role}-Commander`;
+    const rawFallback =
+      typeof body === "object" && body !== null && "clientState" in body
+        ? (body as { clientState?: unknown }).clientState
+        : undefined;
+    const baseState =
+      parsed.data.action === "RESET_DEMO"
+        ? undefined
+        : resolveSwarmStateWithFallback(rawFallback);
     let nextState;
     let message = "";
 
     switch (parsed.data.action) {
       case "TRIGGER_FLOOD_HAZARD": {
-        const res = await triggerFloodHazardSimulation(actor, role);
+        const res = await triggerFloodHazardSimulation(actor, role, baseState);
         nextState = res.state;
         message = res.message;
         break;
       }
       case "INJECT_STALE_FAULTS": {
-        const res = await injectStaleSensorFaultsSimulation(actor, role);
+        const res = await injectStaleSensorFaultsSimulation(actor, role, baseState);
         nextState = res.state;
         message = res.message;
         break;
       }
       case "TRIGGER_SCARCE_MEDICAL": {
-        const res = await triggerScarceMedicalSimulation(actor, role);
+        const res = await triggerScarceMedicalSimulation(actor, role, baseState);
         nextState = res.state;
         message = res.message;
         break;

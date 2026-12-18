@@ -44,19 +44,19 @@ export class ErrorBoundary extends React.Component<
       return (
         <div
           role="alert"
-          className="m-6 rounded-xl border border-red-500/60 bg-red-950/70 p-6 text-red-100"
+          className="m-6 rounded-2xl border border-rose-200 bg-rose-50 p-6 text-rose-950 shadow-sm"
         >
           <div className="flex items-center gap-3">
-            <AlertTriangle className="h-6 w-6 shrink-0 text-red-300" aria-hidden="true" />
-            <h2 className="text-lg font-semibold">
+            <AlertTriangle className="h-6 w-6 shrink-0 text-rose-600" aria-hidden="true" />
+            <h2 className="text-lg font-bold">
               Command Center Interface Recovery
             </h2>
           </div>
-          <p className="mt-2 text-sm text-red-200">{this.state.message}</p>
+          <p className="mt-2 text-sm text-rose-800">{this.state.message}</p>
           <button
             type="button"
             onClick={this.handleReset}
-            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-cyan-400 px-4 py-2 text-sm font-semibold text-slate-950 hover:bg-cyan-300"
+            className="mt-4 inline-flex items-center gap-2 rounded-lg bg-slate-900 px-4 py-2 text-sm font-semibold text-white hover:bg-slate-800"
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
             Reload View

@@ -5,6 +5,7 @@ import {
   Activity,
   AlertOctagon,
   Compass,
+  Eye,
   KeyRound,
   Layers,
   MapPin,
@@ -23,6 +24,7 @@ import { evaluateFreshness } from "@/lib/freshness";
 import {
   loadGoogleMapsLibraries,
   resolveGoogleMapsApiKey,
+  resolveGoogleMapsMapId,
   type LoadedGoogleMapsLibraries,
 } from "@/lib/googleMapsLoader";
 import type {
@@ -32,8 +34,14 @@ import type {
   VehicleTelemetry,
   WeatherHazardFeed,
 } from "@/schemas/logistics";
-
-type MapDisplayMode = "hybrid" | "roadmap" | "terrain";
+import {
+  DispatchMapSvgFallback,
+  DRONE_CORRIDOR_PATH,
+  DRONE_RECON_POSITION,
+  SVG_HEIGHT,
+  SVG_WIDTH,
+  type MapDisplayMode,
+} from "./DispatchMapSvgFallback";
 
 interface DispatchHazardMapProps {
   weatherFeeds: readonly WeatherHazardFeed[];
@@ -43,51 +51,14 @@ interface DispatchHazardMapProps {
   selectedRequestId: string | null;
   droneReconActive: boolean;
   runtimeMapsKey?: string;
-  onUpdateRuntimeMapsKey?: (nextKey: string) => void;
+  runtimeMapId?: string;
+  onOpenKeyModal?: () => void;
   onToggleDroneRecon?: () => void;
   onSelectRequest?: (requestId: string) => void;
 }
 
-const MAP_BOUNDS = {
-  minLat: 29.32,
-  maxLat: 29.98,
-  minLng: -95.68,
-  maxLng: -94.78,
-};
-
-const SVG_WIDTH = 780;
-const SVG_HEIGHT = 500;
 const DEFAULT_CENTER: Coordinates = { lat: 29.72, lng: -95.28 };
 const DEFAULT_GOOGLE_ZOOM = 10;
-
-const DRONE_RECON_POSITION: Coordinates = { lat: 29.738, lng: -95.295 };
-const DRONE_CORRIDOR_PATH: Coordinates[] = [
-  { lat: 29.83, lng: -95.46 },
-  DRONE_RECON_POSITION,
-  { lat: 29.77, lng: -95.13 },
-  { lat: 29.66, lng: -95.32 },
-];
-
-function projectCoord(coord: Coordinates): { x: number; y: number } {
-  const xRatio =
-    (coord.lng - MAP_BOUNDS.minLng) / (MAP_BOUNDS.maxLng - MAP_BOUNDS.minLng);
-  const yRatio =
-    (MAP_BOUNDS.maxLat - coord.lat) / (MAP_BOUNDS.maxLat - MAP_BOUNDS.minLat);
-
-  return {
-    x: Math.round((32 + xRatio * (SVG_WIDTH - 64)) * 10) / 10,
-    y: Math.round((32 + yRatio * (SVG_HEIGHT - 64)) * 10) / 10,
-  };
-}
-
-function buildPoints(coords: readonly Coordinates[]): string {
-  return coords
-    .map((c) => {
-      const p = projectCoord(c);
-      return `${p.x},${p.y}`;
-    })
-    .join(" ");
-}
 
 function getPolygonCentroid(coords: readonly Coordinates[]): Coordinates {
   if (coords.length === 0) return DEFAULT_CENTER;
@@ -129,14 +100,14 @@ export function parseLatLngSearch(input: string): Coordinates | null {
 function createInfoWindowDom(
   title: string,
   lines: readonly string[],
-  accentColor: string = "#38bdf8",
+  accentColor: string = "#0284c7",
 ): HTMLElement {
   const wrapper = document.createElement("div");
-  wrapper.style.background = "#090f1d";
-  wrapper.style.color = "#f8fafc";
+  wrapper.style.background = "#ffffff";
+  wrapper.style.color = "#0f172a";
   wrapper.style.padding = "8px 10px";
   wrapper.style.borderRadius = "8px";
-  wrapper.style.border = `1px solid ${accentColor}`;
+  wrapper.style.borderLeft = `3px solid ${accentColor}`;
   wrapper.style.fontFamily = "ui-sans-serif, system-ui, sans-serif";
   wrapper.style.maxWidth = "250px";
 
@@ -145,7 +116,7 @@ function createInfoWindowDom(
   heading.style.margin = "0 0 4px 0";
   heading.style.fontSize = "12px";
   heading.style.fontWeight = "700";
-  heading.style.color = accentColor;
+  heading.style.color = "#0f172a";
   wrapper.appendChild(heading);
 
   for (const line of lines) {
@@ -153,7 +124,7 @@ function createInfoWindowDom(
     p.textContent = line;
     p.style.margin = "2px 0";
     p.style.fontSize = "11px";
-    p.style.color = "#e2e8f0";
+    p.style.color = "#475569";
     wrapper.appendChild(p);
   }
 
@@ -168,10 +139,9 @@ interface SelectedMapEntity {
 }
 
 /**
- * Interactive Live Dispatch & Hazard Map integrating modern Google Maps Platform
- * (importLibrary("maps", "marker", "geometry", "core"), ColorScheme.DARK,
- * AdvancedMarkerElement, TrafficLayer, InfoWindow, Polygon, Polyline, and
- * geometry.poly.containsLocation) with a rich SVG Tactical Map fallback.
+ * Interactive Live Dispatch & Hazard Map supporting Daylight Google Maps Platform
+ * (Satellite Hybrid, Road Map, Terrain, Live Traffic, Street View) and a crisp
+ * light cartographic SVG fallback when no key is configured.
  */
 export function DispatchHazardMap({
   weatherFeeds,
@@ -181,17 +151,16 @@ export function DispatchHazardMap({
   selectedRequestId,
   droneReconActive,
   runtimeMapsKey,
-  onUpdateRuntimeMapsKey,
+  runtimeMapId,
+  onOpenKeyModal,
   onToggleDroneRecon,
   onSelectRequest,
-}: DispatchHazardMapProps) {
+}: DispatchHazardMapProps): React.ReactElement {
   const mapsApiKey = resolveGoogleMapsApiKey(runtimeMapsKey);
-  const googleMapsMapId =
-    process.env.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID?.trim() || "DEMO_MAP_ID";
+  const googleMapsMapId = resolveGoogleMapsMapId(runtimeMapId);
 
   const headingId = useId();
   const mapSearchId = useId();
-  const keyInputId = useId();
 
   const mapContainerRef = useRef<HTMLDivElement | null>(null);
   const mapInstanceRef = useRef<GoogleMapsMap | null>(null);
@@ -206,12 +175,11 @@ export function DispatchHazardMap({
 
   const [loadedForKey, setLoadedForKey] = useState<string | null>(null);
   const [googleAuthError, setGoogleAuthError] = useState<string | null>(null);
-  const [showKeyConnector, setShowKeyConnector] = useState(false);
-  const [draftKey, setDraftKey] = useState("");
   const googleMapReady = Boolean(mapsApiKey) && loadedForKey === mapsApiKey;
 
   const [mapMode, setMapMode] = useState<MapDisplayMode>("hybrid");
   const [liveTraffic, setLiveTraffic] = useState(true);
+  const [streetViewActive, setStreetViewActive] = useState(false);
   const [zoomLevel, setZoomLevel] = useState(1);
   const [showHazards, setShowHazards] = useState(true);
   const [showSuppliers, setShowSuppliers] = useState(true);
@@ -219,12 +187,10 @@ export function DispatchHazardMap({
   const [showRoutes, setShowRoutes] = useState(true);
   const [mapSearch, setMapSearch] = useState("");
   const [customPinCoord, setCustomPinCoord] = useState<Coordinates | null>(null);
-  const [selectedEntity, setSelectedEntity] = useState<SelectedMapEntity | null>(
-    null,
-  );
+  const [selectedEntity, setSelectedEntity] = useState<SelectedMapEntity | null>(null);
   const [showCoordsTable, setShowCoordsTable] = useState(false);
 
-  // Initialize persistent Dark-Mode Google Map instance once per API key
+  // Initialize persistent Light-Mode Google Map instance once per API key / mapId
   useEffect(() => {
     if (!mapsApiKey || !mapContainerRef.current) {
       mapInstanceRef.current = null;
@@ -236,12 +202,12 @@ export function DispatchHazardMap({
 
     let cancelled = false;
 
-    async function initMap() {
+    async function initMap(): Promise<void> {
       try {
         const libs = await loadGoogleMapsLibraries(mapsApiKey, () => {
           if (!cancelled) {
             setGoogleAuthError(
-              "Google Maps API key authentication failed or Maps JavaScript API is disabled. Switched to Tactical Vector Fallback.",
+              "Google Maps API key authentication failed or Maps JavaScript API is disabled. Switched to Cartographic Fallback.",
             );
             setLoadedForKey(null);
           }
@@ -254,14 +220,21 @@ export function DispatchHazardMap({
           zoom: DEFAULT_GOOGLE_ZOOM,
           mapId: googleMapsMapId,
           mapTypeId: mapMode,
-          colorScheme: libs.coreLib.ColorScheme.DARK,
+          colorScheme: libs.coreLib.ColorScheme.LIGHT,
           gestureHandling: "greedy",
           disableDefaultUI: true,
           zoomControl: false,
-          streetViewControl: false,
+          streetViewControl: true,
           mapTypeControl: false,
           fullscreenControl: false,
-          backgroundColor: "#050912",
+          backgroundColor: "#f8fafc",
+        });
+
+        const panorama = map.getStreetView();
+        panorama.addListener("visible_changed", () => {
+          if (!cancelled) {
+            setStreetViewActive(panorama.getVisible());
+          }
         });
 
         const trafficLayer = new libs.mapsLib.TrafficLayer();
@@ -280,7 +253,7 @@ export function DispatchHazardMap({
       } catch {
         if (!cancelled) {
           setGoogleAuthError(
-            "Unable to initialize Google Maps Platform script. Using Tactical Vector Fallback.",
+            "Unable to load Google Maps Platform script. Using Cartographic Fallback.",
           );
           setLoadedForKey(null);
         }
@@ -292,11 +265,9 @@ export function DispatchHazardMap({
     return () => {
       cancelled = true;
     };
-    // Initialize once per key/mapId; mode, traffic, and overlays sync in dedicated effects
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [mapsApiKey, googleMapsMapId]);
 
-  // Sync mapTypeId and TrafficLayer cleanly without recreating the map
   useEffect(() => {
     const map = mapInstanceRef.current;
     const trafficLayer = trafficLayerRef.current;
@@ -305,7 +276,6 @@ export function DispatchHazardMap({
     trafficLayer?.setMap(liveTraffic ? map : null);
   }, [mapMode, liveTraffic, googleMapReady]);
 
-  // Pan smoothly when Focus Route selects a request
   useEffect(() => {
     const map = mapInstanceRef.current;
     if (!map || !googleMapReady || !selectedRequestId) return;
@@ -336,24 +306,18 @@ export function DispatchHazardMap({
       lines: readonly string[],
       accent: string,
       anchor?: GoogleMapsAdvancedMarkerElement,
-    ) => {
+    ): void => {
       if (!infoWindow) return;
       infoWindow.setContent(createInfoWindowDom(title, lines, accent));
-      if (!anchor) {
-        infoWindow.setPosition(position);
-      }
+      if (!anchor) infoWindow.setPosition(position);
       infoWindow.open({ map, ...(anchor ? { anchor } : {}) });
     };
 
     if (showHazards) {
       for (const feed of weatherFeeds) {
         const isCritical = feed.severity === "CRITICAL";
-        const strokeColor = isCritical ? "#ef4444" : "#f59e0b";
-        const fillColor = isCritical ? "#ef4444" : "#f59e0b";
-        const freshness = evaluateFreshness(
-          feed.timestamp,
-          feed.confidenceScore,
-        );
+        const strokeColor = isCritical ? "#e11d48" : "#d97706";
+        const freshness = evaluateFreshness(feed.timestamp, feed.confidenceScore);
         const centroid = getPolygonCentroid(feed.polygon);
 
         const polygon = new libs.mapsLib.Polygon({
@@ -361,41 +325,31 @@ export function DispatchHazardMap({
           strokeColor,
           strokeOpacity: 0.95,
           strokeWeight: 2.2,
-          fillColor,
-          fillOpacity: isCritical ? 0.3 : 0.24,
+          fillColor: strokeColor,
+          fillOpacity: isCritical ? 0.25 : 0.2,
           map,
         });
-
-        const showHazardInfo = (pos: Coordinates) => {
-          openInfo(
-            pos,
-            `${feed.title} (${feed.severity})`,
-            [
-              `Type: ${feed.hazardType.toUpperCase()} • Source: ${feed.source}`,
-              `Confidence: ${Math.round(feed.confidenceScore * 100)}% • Freshness: ${freshness.status}`,
-              `Road Closures: ${feed.roadClosures.map((c) => c.name).join(", ") || "None"}`,
-            ],
-            strokeColor,
-          );
-        };
 
         polygon.addListener("click", (evt) => {
           const pos = evt.latLng
             ? { lat: evt.latLng.lat(), lng: evt.latLng.lng() }
             : centroid;
-          showHazardInfo(pos);
+          openInfo(
+            pos,
+            `${feed.title} (${feed.severity})`,
+            [
+              `Type: ${feed.hazardType.toUpperCase()} · Source: ${feed.source}`,
+              `Confidence: ${Math.round(feed.confidenceScore * 100)}% · Freshness: ${freshness.status}`,
+              `Road Closures: ${feed.roadClosures.map((c) => c.name).join(", ") || "None"}`,
+            ],
+            strokeColor,
+          );
           setSelectedEntity({
             kind: "HAZARD",
             title: feed.title,
-            subtitle: `${feed.hazardType.toUpperCase()} • ${feed.severity} • Confidence ${Math.round(feed.confidenceScore * 100)}%`,
+            subtitle: `${feed.hazardType.toUpperCase()} · ${feed.severity} · Confidence ${Math.round(feed.confidenceScore * 100)}%`,
             details: `Freshness: ${freshness.status} | Closures: ${feed.roadClosures.map((c) => c.name).join(", ") || "None"}`,
           });
-        });
-        polygon.addListener("mouseover", (evt) => {
-          const pos = evt.latLng
-            ? { lat: evt.latLng.lat(), lng: evt.latLng.lng() }
-            : centroid;
-          showHazardInfo(pos);
         });
 
         nextPolygons.push(polygon);
@@ -403,7 +357,7 @@ export function DispatchHazardMap({
         for (const closure of feed.roadClosures) {
           const pin = document.createElement("div");
           pin.className =
-            "rounded border border-red-200 bg-red-700 px-1.5 py-0.5 text-[10px] font-extrabold text-white shadow-md cursor-pointer";
+            "rounded border border-white bg-rose-600 px-1.5 py-0.5 text-[10px] font-bold text-white shadow-md cursor-pointer";
           pin.textContent = `! ${closure.name.slice(0, 18)}`;
           const marker = new libs.markerLib.AdvancedMarkerElement({
             map,
@@ -415,15 +369,15 @@ export function DispatchHazardMap({
             map.panTo(closure.coordinates);
             openInfo(
               closure.coordinates,
-              `ROADBLOCK: ${closure.name}`,
+              `Roadblock: ${closure.name}`,
               [closure.reason, `Hazard: ${feed.title}`],
-              "#ef4444",
+              "#e11d48",
               marker,
             );
             setSelectedEntity({
               kind: "HAZARD",
               title: closure.name,
-              subtitle: `Road Closure • ${feed.title}`,
+              subtitle: `Road Closure · ${feed.title}`,
               details: closure.reason,
             });
           });
@@ -436,7 +390,7 @@ export function DispatchHazardMap({
       for (const supplier of suppliers) {
         const badge = document.createElement("div");
         badge.className =
-          "rounded-md border border-emerald-200 bg-emerald-500 px-2 py-0.5 text-[11px] font-extrabold text-slate-950 shadow-md cursor-pointer";
+          "rounded-md border border-white bg-emerald-600 px-2 py-0.5 text-[11px] font-bold text-white shadow-md cursor-pointer";
         badge.textContent = supplier.id;
         const marker = new libs.markerLib.AdvancedMarkerElement({
           map,
@@ -450,16 +404,16 @@ export function DispatchHazardMap({
             supplier.coordinates,
             supplier.name,
             [
-              `${supplier.region} • ${supplier.exactCoordinatesDisplay}`,
+              `${supplier.region} · ${supplier.exactCoordinatesDisplay}`,
               `Manager: ${supplier.managerName} | Contact: ${supplier.contactPhone}`,
             ],
-            "#10b981",
+            "#059669",
             marker,
           );
           setSelectedEntity({
             kind: "SUPPLIER",
             title: supplier.name,
-            subtitle: `${supplier.region} • ${supplier.exactCoordinatesDisplay}`,
+            subtitle: `${supplier.region} · ${supplier.exactCoordinatesDisplay}`,
             details: `Manager: ${supplier.managerName} | Phone: ${supplier.contactPhone}`,
           });
         });
@@ -475,8 +429,8 @@ export function DispatchHazardMap({
         const isAlert = insideHazard || vehicle.confidenceScore < 0.75;
         const badge = document.createElement("div");
         badge.className = isAlert
-          ? "rounded-md border border-white bg-amber-400 px-2 py-0.5 text-[10px] font-extrabold text-slate-950 shadow-md cursor-pointer"
-          : "rounded-md border border-white bg-blue-600 px-2 py-0.5 text-[10px] font-extrabold text-white shadow-md cursor-pointer";
+          ? "rounded-md border border-white bg-amber-500 px-2 py-0.5 text-[10px] font-bold text-slate-950 shadow-md cursor-pointer"
+          : "rounded-md border border-white bg-blue-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-md cursor-pointer";
         badge.textContent = vehicle.callsign;
         const marker = new libs.markerLib.AdvancedMarkerElement({
           map,
@@ -490,19 +444,19 @@ export function DispatchHazardMap({
             vehicle.coordinates,
             vehicle.callsign,
             [
-              `${vehicle.clearanceType} • ${vehicle.readiness}`,
-              `Fuel: ${vehicle.fuelPct}% • Confidence: ${Math.round(vehicle.confidenceScore * 100)}%`,
+              `${vehicle.clearanceType} · ${vehicle.readiness}`,
+              `Fuel: ${vehicle.fuelPct}% · Confidence: ${Math.round(vehicle.confidenceScore * 100)}%`,
               insideHazard
                 ? "ALERT: Vehicle inside hazard perimeter!"
                 : `Driver: ${vehicle.driverName}`,
             ],
-            isAlert ? "#f59e0b" : "#3b82f6",
+            isAlert ? "#d97706" : "#2563eb",
             marker,
           );
           setSelectedEntity({
             kind: "VEHICLE",
             title: vehicle.callsign,
-            subtitle: `${vehicle.clearanceType} • ${vehicle.readiness}`,
+            subtitle: `${vehicle.clearanceType} · ${vehicle.readiness}`,
             details: `Fuel: ${vehicle.fuelPct}% | Confidence: ${Math.round(vehicle.confidenceScore * 100)}% | Driver: ${vehicle.driverName}`,
           });
         });
@@ -515,18 +469,15 @@ export function DispatchHazardMap({
         const direct = req.routeWaypoints;
         const detour = req.detourWaypoints;
         const hasDetour =
-          detour &&
-          detour.length >= 2 &&
-          req.avoidedHazards &&
-          req.avoidedHazards.length > 0;
+          detour && detour.length >= 2 && req.avoidedHazards && req.avoidedHazards.length > 0;
 
         if (hasDetour && direct && direct.length >= 2) {
           nextPolylines.push(
             new libs.mapsLib.Polyline({
               path: direct,
               geodesic: true,
-              strokeColor: "#f87171",
-              strokeOpacity: 0.45,
+              strokeColor: "#e11d48",
+              strokeOpacity: 0.5,
               strokeWeight: 2,
               map,
             }),
@@ -538,8 +489,7 @@ export function DispatchHazardMap({
             new libs.mapsLib.Polyline({
               path: detour,
               geodesic: true,
-              strokeColor:
-                req.id === selectedRequestId ? "#38bdf8" : "#22d3ee",
+              strokeColor: req.id === selectedRequestId ? "#0284c7" : "#0ea5e9",
               strokeOpacity: req.id === selectedRequestId ? 1 : 0.88,
               strokeWeight: req.id === selectedRequestId ? 4.5 : 3.2,
               map,
@@ -550,8 +500,8 @@ export function DispatchHazardMap({
         const destPin = document.createElement("div");
         destPin.className =
           req.priorityRank === 1
-            ? "rounded-full border-2 border-white bg-red-600 px-2 py-0.5 text-[10px] font-extrabold text-white shadow-md cursor-pointer"
-            : "rounded-full border-2 border-white bg-purple-600 px-2 py-0.5 text-[10px] font-extrabold text-white shadow-md cursor-pointer";
+            ? "rounded-full border-2 border-white bg-rose-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-md cursor-pointer"
+            : "rounded-full border-2 border-white bg-violet-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-md cursor-pointer";
         destPin.textContent = req.id;
         const destMarker = new libs.markerLib.AdvancedMarkerElement({
           map,
@@ -567,10 +517,10 @@ export function DispatchHazardMap({
             `${req.id}: ${req.title}`,
             [
               `${req.recipientName} (${req.recipientCategory})`,
-              `Status: ${req.status} • ETA: ${req.etaMinutes ?? "--"}m`,
+              `Status: ${req.status} · ETA: ${req.etaMinutes ?? "--"}m`,
               `Avoided: ${req.avoidedHazards?.join(", ") || "None"}`,
             ],
-            "#22d3ee",
+            "#0284c7",
             destMarker,
           );
           setSelectedEntity({
@@ -584,7 +534,6 @@ export function DispatchHazardMap({
       }
     }
 
-    // Dashed purple Drone Recon corridor + DRONE-01 RECON marker
     if (droneReconActive) {
       nextPolylines.push(
         new libs.mapsLib.Polyline({
@@ -596,7 +545,7 @@ export function DispatchHazardMap({
               icon: {
                 path: "M 0,-1 0,1",
                 strokeOpacity: 0.95,
-                strokeColor: "#a855f7",
+                strokeColor: "#7c3aed",
                 strokeWeight: 2.5,
                 scale: 3,
               },
@@ -610,8 +559,8 @@ export function DispatchHazardMap({
 
       const dronePin = document.createElement("div");
       dronePin.className =
-        "rounded-md border border-purple-200 bg-purple-700 px-2 py-0.5 text-[10px] font-extrabold text-white shadow-md cursor-pointer";
-      dronePin.textContent = "DRONE-01 RECON";
+        "rounded-md border border-white bg-violet-700 px-2 py-0.5 text-[10px] font-bold text-white shadow-md cursor-pointer";
+      dronePin.textContent = "DRONE-01";
       const droneMarker = new libs.markerLib.AdvancedMarkerElement({
         map,
         position: DRONE_RECON_POSITION,
@@ -623,16 +572,10 @@ export function DispatchHazardMap({
         openInfo(
           DRONE_RECON_POSITION,
           "DRONE-01 RECON",
-          ["ALT: 120m • HD 4K • BAT: 82%", "Status: FLIR Thermal Scan Active"],
-          "#a855f7",
+          ["ALT: 120m · HD 4K · BAT: 82%", "Status: FLIR Thermal Scan Active"],
+          "#7c3aed",
           droneMarker,
         );
-        setSelectedEntity({
-          kind: "COORDINATE",
-          title: "DRONE-01 RECON",
-          subtitle: "Aerial Optical & FLIR Telemetry",
-          details: "ALT: 120m | HD 4K | BAT: 82% | Scanning Bayou Flood Sector",
-        });
       });
       nextMarkers.push(droneMarker);
     }
@@ -640,7 +583,7 @@ export function DispatchHazardMap({
     if (customPinCoord) {
       const searchPin = document.createElement("div");
       searchPin.className =
-        "rounded-full border-2 border-white bg-cyan-400 px-2 py-0.5 text-[10px] font-extrabold text-slate-950 shadow-md";
+        "rounded-full border-2 border-white bg-sky-600 px-2 py-0.5 text-[10px] font-bold text-white shadow-md";
       searchPin.textContent = "TARGET";
       nextMarkers.push(
         new libs.markerLib.AdvancedMarkerElement({
@@ -694,16 +637,9 @@ export function DispatchHazardMap({
     return `${x} ${y} ${w} ${h}`;
   }, [zoomLevel]);
 
-  const mapSurfacePalette =
-    mapMode === "hybrid"
-      ? { bg: "#0c141d", block: "#13202a", road: "#293948", river: "#17324b" }
-      : mapMode === "terrain"
-        ? { bg: "#0f1713", block: "#16241d", road: "#2c3d34", river: "#183649" }
-        : { bg: "#090f1c", block: "#111b2e", road: "#24344d", river: "#152b44" };
-
   const searchLower = mapSearch.trim().toLowerCase();
 
-  function handleZoomIn() {
+  function handleZoomIn(): void {
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       const curr = mapInstanceRef.current.getZoom() ?? DEFAULT_GOOGLE_ZOOM;
       mapInstanceRef.current.setZoom(Math.min(17, curr + 1));
@@ -712,7 +648,7 @@ export function DispatchHazardMap({
     }
   }
 
-  function handleZoomOut() {
+  function handleZoomOut(): void {
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       const curr = mapInstanceRef.current.getZoom() ?? DEFAULT_GOOGLE_ZOOM;
       mapInstanceRef.current.setZoom(Math.max(7, curr - 1));
@@ -721,17 +657,33 @@ export function DispatchHazardMap({
     }
   }
 
-  function handleResetMapView() {
+  function handleResetMapView(): void {
     setCustomPinCoord(null);
     if (usingGoogleMapsLive && mapInstanceRef.current) {
       mapInstanceRef.current.setCenter(DEFAULT_CENTER);
       mapInstanceRef.current.setZoom(DEFAULT_GOOGLE_ZOOM);
+      mapInstanceRef.current.getStreetView().setVisible(false);
     } else {
       setZoomLevel(1);
     }
   }
 
-  function locateMatchingNodeOrCoords(rawValue: string, jumpZoom: boolean) {
+  function handleToggleStreetView(): void {
+    if (!usingGoogleMapsLive || !mapInstanceRef.current) {
+      onOpenKeyModal?.();
+      return;
+    }
+    const panorama = mapInstanceRef.current.getStreetView();
+    const nextVisible = !panorama.getVisible();
+    if (nextVisible) {
+      const targetReq = requests.find((r) => r.id === selectedRequestId);
+      panorama.setPosition(targetReq?.destination ?? DEFAULT_CENTER);
+    }
+    panorama.setVisible(nextVisible);
+    setStreetViewActive(nextVisible);
+  }
+
+  function locateMatchingNodeOrCoords(rawValue: string, jumpZoom: boolean): void {
     const trimmed = rawValue.trim();
     if (!trimmed) {
       setCustomPinCoord(null);
@@ -749,7 +701,7 @@ export function DispatchHazardMap({
         kind: "COORDINATE",
         title: `Coordinates ${parsedCoords.lat.toFixed(4)}, ${parsedCoords.lng.toFixed(4)}`,
         subtitle: "Direct GPS Focus Target",
-        details: "Centered tactical map view on specified coordinates.",
+        details: "Centered map view on specified coordinates.",
       });
       return;
     }
@@ -788,7 +740,7 @@ export function DispatchHazardMap({
       setSelectedEntity({
         kind: "SUPPLIER",
         title: matchedSup.name,
-        subtitle: `${matchedSup.region} • ${matchedSup.exactCoordinatesDisplay}`,
+        subtitle: `${matchedSup.region} · ${matchedSup.exactCoordinatesDisplay}`,
         details: `Manager: ${matchedSup.managerName} | Contact: ${matchedSup.contactPhone}`,
       });
       return;
@@ -805,177 +757,105 @@ export function DispatchHazardMap({
       setSelectedEntity({
         kind: "VEHICLE",
         title: matchedVeh.callsign,
-        subtitle: `${matchedVeh.clearanceType} • ${matchedVeh.readiness}`,
+        subtitle: `${matchedVeh.clearanceType} · ${matchedVeh.readiness}`,
         details: `Fuel: ${matchedVeh.fuelPct}% | Confidence: ${Math.round(matchedVeh.confidenceScore * 100)}%`,
       });
-      return;
     }
-
-    const matchedHazard = weatherFeeds.find((w) =>
-      `${w.id} ${w.title} ${w.hazardType}`.toLowerCase().includes(q),
-    );
-    if (matchedHazard) {
-      const center = getPolygonCentroid(matchedHazard.polygon);
-      if (usingGoogleMapsLive && mapInstanceRef.current) {
-        mapInstanceRef.current.panTo(center);
-        if (jumpZoom) mapInstanceRef.current.setZoom(12);
-      }
-      setSelectedEntity({
-        kind: "HAZARD",
-        title: matchedHazard.title,
-        subtitle: `${matchedHazard.hazardType.toUpperCase()} • ${matchedHazard.severity}`,
-        details: `Source: ${matchedHazard.source}`,
-      });
-    }
-  }
-
-  function handleApplyRuntimeKey(e: React.FormEvent<HTMLFormElement>) {
-    e.preventDefault();
-    const trimmed = draftKey.trim();
-    if (!trimmed) return;
-    setGoogleAuthError(null);
-    onUpdateRuntimeMapsKey?.(trimmed);
-    setShowKeyConnector(false);
   }
 
   return (
     <section
       aria-labelledby={headingId}
-      className="flex h-full flex-col rounded-xl border border-slate-700/80 bg-[#0b1220] p-3.5 shadow-xl"
+      className="flex h-full flex-col rounded-2xl border border-slate-200 bg-white p-4 shadow-xs"
     >
       {/* Top Map Header Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-800 pb-2.5">
-        <h2
-          id={headingId}
-          className="text-xs font-extrabold uppercase tracking-wider text-slate-100"
-        >
-          Live Interactive Dispatch &amp; Hazard Map {"//"} Region B - Sector 4
-        </h2>
+      <div className="flex flex-wrap items-center justify-between gap-2 border-b border-slate-100 pb-3">
+        <div>
+          <h2 id={headingId} className="text-sm font-bold text-slate-900">
+            Interactive Dispatch &amp; Hazard Map
+          </h2>
+          <p className="text-xs text-slate-500">Region B · Gulf Coast Sector 4</p>
+        </div>
+
         <div className="flex flex-wrap items-center gap-2">
           <span
-            className={`rounded border px-2 py-0.5 text-[11px] font-semibold ${
+            className={`rounded-full border px-2.5 py-0.5 text-xs font-semibold ${
               usingGoogleMapsLive && googleMapReady
-                ? "border-emerald-400/60 bg-emerald-950 text-emerald-100"
-                : "border-cyan-500/40 bg-cyan-950/70 text-cyan-200"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-slate-200 bg-slate-100 text-slate-700"
             }`}
           >
             {usingGoogleMapsLive && googleMapReady
-              ? "Google Maps Dark Mode Active"
-              : "Tactical Vector Fallback"}
+              ? "Google Maps Live"
+              : "Cartographic Fallback"}
           </span>
-          {onUpdateRuntimeMapsKey && (
+          {onOpenKeyModal && (
             <button
               type="button"
-              aria-expanded={showKeyConnector}
-              onClick={() => setShowKeyConnector((v) => !v)}
-              className="inline-flex items-center gap-1 rounded border border-slate-600 bg-slate-900 px-2 py-0.5 text-[11px] font-semibold text-slate-200 hover:bg-slate-800"
+              onClick={onOpenKeyModal}
+              className={`inline-flex items-center gap-1.5 rounded-xl border px-3 py-1 text-xs font-semibold transition ${
+                usingGoogleMapsLive
+                  ? "border-slate-200 bg-white text-slate-700 hover:bg-slate-50"
+                  : "border-sky-300 bg-sky-600 text-white hover:bg-sky-700 shadow-xs"
+              }`}
             >
-              <KeyRound className="h-3 w-3 text-cyan-300" aria-hidden="true" />
-              {usingGoogleMapsLive ? "Change Maps Key" : "Connect Google Maps Key"}
+              <KeyRound className="h-3.5 w-3.5" aria-hidden="true" />
+              {usingGoogleMapsLive ? "Change Maps Key" : "Add Google Maps Key"}
             </button>
           )}
         </div>
       </div>
 
-      {/* Optional Runtime Google Maps Key Connector */}
-      {showKeyConnector && (
-        <form
-          onSubmit={handleApplyRuntimeKey}
-          className="mt-2.5 flex flex-wrap items-end gap-2 rounded-lg border border-cyan-500/40 bg-slate-950 p-2.5 text-xs"
-        >
-          <div className="min-w-[220px] flex-1">
-            <label
-              htmlFor={keyInputId}
-              className="block text-[11px] font-semibold text-slate-200"
-            >
-              Google Maps JavaScript API Key (in-memory session only, or set{" "}
-              <code className="text-cyan-300">NEXT_PUBLIC_GOOGLE_MAPS_API_KEY</code>{" "}
-              in <code className="text-cyan-300">.env.local</code>)
-            </label>
-            <input
-              id={keyInputId}
-              type="password"
-              value={draftKey}
-              onChange={(e) => setDraftKey(e.target.value)}
-              placeholder="AIza..."
-              className="mt-1 w-full rounded border border-slate-600 bg-slate-900 px-2.5 py-1.5 font-mono text-xs text-slate-50"
-            />
-          </div>
-          <button
-            type="submit"
-            className="rounded-md bg-cyan-400 px-3 py-1.5 text-xs font-bold text-slate-950 hover:bg-cyan-300"
-          >
-            Activate Live Tiles
-          </button>
-          {runtimeMapsKey && (
-            <button
-              type="button"
-              onClick={() => {
-                onUpdateRuntimeMapsKey?.("");
-                setDraftKey("");
-                setShowKeyConnector(false);
-              }}
-              className="rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1.5 text-xs font-semibold text-slate-200 hover:bg-slate-700"
-            >
-              Disconnect
-            </button>
-          )}
-        </form>
-      )}
-
       {googleAuthError && (
         <p
           role="alert"
-          className="mt-2 rounded-lg border border-amber-500/60 bg-amber-950/80 px-3 py-2 text-xs text-amber-100"
+          className="mt-2.5 rounded-xl border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900"
         >
           {googleAuthError}
         </p>
       )}
 
       {/* Mode Switcher Toolbar */}
-      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <div
           className="flex flex-wrap items-center gap-1.5"
           role="group"
           aria-label="Map view modes"
         >
-          <span className="inline-flex items-center gap-1 rounded-md border border-slate-700 bg-slate-900 px-2.5 py-1 text-[11px] font-bold text-slate-100">
-            <MapPin className="h-3 w-3 text-cyan-300" aria-hidden="true" />
-            Google Maps
-          </span>
           <button
             type="button"
             aria-pressed={mapMode === "hybrid"}
             onClick={() => setMapMode("hybrid")}
-            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
               mapMode === "hybrid"
-                ? "border-cyan-400 bg-cyan-950 text-cyan-100"
-                : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+                ? "border-sky-300 bg-sky-50 text-sky-800"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
             }`}
           >
-            <Satellite className="h-3 w-3" aria-hidden="true" />
+            <Satellite className="h-3.5 w-3.5" aria-hidden="true" />
             Satellite Hybrid
           </button>
           <button
             type="button"
             aria-pressed={mapMode === "roadmap"}
             onClick={() => setMapMode("roadmap")}
-            className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
               mapMode === "roadmap"
-                ? "border-cyan-400 bg-cyan-950 text-cyan-100"
-                : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+                ? "border-sky-300 bg-sky-50 text-sky-800"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
             }`}
           >
-            Default Map
+            <MapPin className="h-3.5 w-3.5" aria-hidden="true" />
+            Road Map
           </button>
           <button
             type="button"
             aria-pressed={mapMode === "terrain"}
             onClick={() => setMapMode("terrain")}
-            className={`rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
+            className={`rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
               mapMode === "terrain"
-                ? "border-cyan-400 bg-cyan-950 text-cyan-100"
-                : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+                ? "border-sky-300 bg-sky-50 text-sky-800"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
             }`}
           >
             Terrain
@@ -984,30 +864,39 @@ export function DispatchHazardMap({
             type="button"
             aria-pressed={liveTraffic}
             onClick={() => setLiveTraffic((v) => !v)}
-            className={`inline-flex items-center gap-1 rounded-md border px-2.5 py-1 text-[11px] font-semibold transition ${
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
               liveTraffic
-                ? "border-emerald-400 bg-emerald-950 text-emerald-100"
-                : "border-slate-700 bg-slate-900 text-slate-200 hover:bg-slate-800"
+                ? "border-emerald-300 bg-emerald-50 text-emerald-800"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
             }`}
           >
-            <Activity className="h-3 w-3" aria-hidden="true" />
+            <Activity className="h-3.5 w-3.5" aria-hidden="true" />
             Live Traffic
+          </button>
+          <button
+            type="button"
+            aria-pressed={streetViewActive}
+            onClick={handleToggleStreetView}
+            className={`inline-flex items-center gap-1 rounded-lg border px-2.5 py-1 text-xs font-semibold transition ${
+              streetViewActive
+                ? "border-violet-300 bg-violet-50 text-violet-800"
+                : "border-slate-200 bg-white text-slate-600 hover:bg-slate-50"
+            }`}
+          >
+            <Eye className="h-3.5 w-3.5" aria-hidden="true" />
+            Street View
           </button>
         </div>
 
-        <div
-          className="flex flex-wrap items-center gap-1"
-          role="group"
-          aria-label="Map layer toggles"
-        >
+        <div className="flex flex-wrap items-center gap-1" role="group" aria-label="Map layer toggles">
           <button
             type="button"
             aria-pressed={showHazards}
             onClick={() => setShowHazards((v) => !v)}
-            className={`rounded border px-2 py-1 text-[11px] font-semibold ${
+            className={`rounded-lg border px-2 py-1 text-xs font-semibold ${
               showHazards
-                ? "border-red-400 bg-red-950 text-red-100"
-                : "border-slate-700 bg-slate-900 text-slate-300"
+                ? "border-rose-200 bg-rose-50 text-rose-800"
+                : "border-slate-200 bg-white text-slate-500"
             }`}
           >
             Hazards
@@ -1016,10 +905,10 @@ export function DispatchHazardMap({
             type="button"
             aria-pressed={showSuppliers}
             onClick={() => setShowSuppliers((v) => !v)}
-            className={`rounded border px-2 py-1 text-[11px] font-semibold ${
+            className={`rounded-lg border px-2 py-1 text-xs font-semibold ${
               showSuppliers
-                ? "border-emerald-400 bg-emerald-950 text-emerald-100"
-                : "border-slate-700 bg-slate-900 text-slate-300"
+                ? "border-emerald-200 bg-emerald-50 text-emerald-800"
+                : "border-slate-200 bg-white text-slate-500"
             }`}
           >
             Hubs
@@ -1028,10 +917,10 @@ export function DispatchHazardMap({
             type="button"
             aria-pressed={showVehicles}
             onClick={() => setShowVehicles((v) => !v)}
-            className={`rounded border px-2 py-1 text-[11px] font-semibold ${
+            className={`rounded-lg border px-2 py-1 text-xs font-semibold ${
               showVehicles
-                ? "border-sky-400 bg-sky-950 text-sky-100"
-                : "border-slate-700 bg-slate-900 text-slate-300"
+                ? "border-blue-200 bg-blue-50 text-blue-800"
+                : "border-slate-200 bg-white text-slate-500"
             }`}
           >
             Fleet
@@ -1040,10 +929,10 @@ export function DispatchHazardMap({
             type="button"
             aria-pressed={showRoutes}
             onClick={() => setShowRoutes((v) => !v)}
-            className={`rounded border px-2 py-1 text-[11px] font-semibold ${
+            className={`rounded-lg border px-2 py-1 text-xs font-semibold ${
               showRoutes
-                ? "border-cyan-400 bg-cyan-950 text-cyan-100"
-                : "border-slate-700 bg-slate-900 text-slate-300"
+                ? "border-sky-200 bg-sky-50 text-sky-800"
+                : "border-slate-200 bg-white text-slate-500"
             }`}
           >
             Detours
@@ -1051,9 +940,9 @@ export function DispatchHazardMap({
         </div>
       </div>
 
-      {/* Full-Bleed Map Viewport with Floating HUD Layering (z-10) */}
-      <div className="relative mt-2.5 flex-1 overflow-hidden rounded-lg border border-slate-700 bg-[#050912]">
-        {/* Top-Left Floating Search Bar (z-10) */}
+      {/* Full-Bleed Map Viewport with Clean Light-Glass Floating HUDs */}
+      <div className="relative mt-3 flex-1 overflow-hidden rounded-xl border border-slate-200 bg-slate-100">
+        {/* Top-Left Floating Search Bar */}
         <form
           role="search"
           aria-label="Search map nodes or coordinates"
@@ -1061,7 +950,7 @@ export function DispatchHazardMap({
             e.preventDefault();
             locateMatchingNodeOrCoords(mapSearch, true);
           }}
-          className="absolute top-3 left-3 z-10 flex w-64 max-w-[calc(100%-6rem)] items-center gap-1 rounded-lg border border-slate-600 bg-slate-950/90 px-2 py-1 shadow-xl backdrop-blur"
+          className="absolute top-3 left-3 z-10 flex w-64 max-w-[calc(100%-6rem)] items-center gap-1 rounded-xl border border-slate-200 bg-white/95 px-2.5 py-1 shadow-md backdrop-blur-md"
         >
           <label htmlFor={mapSearchId} className="sr-only">
             Search node or coordinates
@@ -1074,75 +963,57 @@ export function DispatchHazardMap({
               setMapSearch(e.target.value);
               locateMatchingNodeOrCoords(e.target.value, false);
             }}
-            placeholder="Search node / coordinates..."
-            className="w-full bg-transparent px-1.5 py-1 text-xs text-slate-50 placeholder:text-slate-300 focus:outline-none"
+            placeholder="Search node or lat, lng..."
+            className="w-full bg-transparent px-1 py-1 text-xs text-slate-900 placeholder:text-slate-400 focus:outline-none"
           />
           <button
             type="submit"
             aria-label="Locate node or coordinates on map"
-            className="rounded bg-cyan-400 p-1 text-slate-950 hover:bg-cyan-300"
+            className="rounded-lg bg-sky-600 p-1.5 text-white hover:bg-sky-700"
           >
             <Search className="h-3.5 w-3.5" aria-hidden="true" />
           </button>
         </form>
 
-        {/* Top-Right Floating Drone-01 Live Recon HUD + Close/Reopen Toggle (z-10) */}
+        {/* Top-Right Floating Drone-01 Live Recon HUD */}
         {droneReconActive ? (
           <div
             role="region"
             aria-label="Live Drone-01 aerial recon feed"
-            className="absolute top-3 right-3 z-10 w-56 overflow-hidden rounded-lg border border-red-500/70 bg-slate-950/95 shadow-2xl"
+            className="absolute top-3 right-3 z-10 w-56 overflow-hidden rounded-xl border border-slate-200 bg-white/95 shadow-lg backdrop-blur-md"
           >
-            <div className="flex items-center justify-between border-b border-slate-800 bg-slate-900 px-2.5 py-1 text-[10px] font-bold">
-              <span className="flex items-center gap-1.5 text-red-200">
-                <span className="h-2 w-2 rounded-full bg-red-500" aria-hidden="true" />
-                LIVE DRONE-01 FEED {"//"} RECON
+            <div className="flex items-center justify-between border-b border-slate-100 bg-white px-2.5 py-1.5 text-[11px] font-semibold text-slate-800">
+              <span className="flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-full bg-rose-500" aria-hidden="true" />
+                Live Drone-01 Feed
               </span>
               {onToggleDroneRecon && (
                 <button
                   type="button"
                   aria-label="Close Drone-01 live feed overlay"
                   onClick={onToggleDroneRecon}
-                  className="rounded p-0.5 text-slate-300 hover:bg-slate-800 hover:text-white"
+                  className="rounded-md p-0.5 text-slate-400 hover:bg-slate-100 hover:text-slate-800"
                 >
                   <X className="h-3.5 w-3.5" aria-hidden="true" />
                 </button>
               )}
             </div>
-            <div className="relative h-20 bg-gradient-to-br from-slate-800 via-slate-900 to-cyan-950 p-2">
-              <svg
-                aria-hidden="true"
-                viewBox="0 0 200 70"
-                className="h-full w-full rounded border border-slate-700/80"
-              >
+            <div className="relative h-20 bg-slate-900 p-2">
+              <svg aria-hidden="true" viewBox="0 0 200 70" className="h-full w-full rounded border border-slate-700">
                 <rect width="200" height="70" fill="#0e1c26" />
-                <path
-                  d="M 0 42 Q 65 28 130 40 T 200 32 L 200 70 L 0 70 Z"
-                  fill="#183850"
-                />
+                <path d="M 0 42 Q 65 28 130 40 T 200 32 L 200 70 L 0 70 Z" fill="#183850" />
                 <line x1="25" y1="36" x2="175" y2="36" stroke="#94a3b8" strokeWidth="3" />
-                <circle
-                  cx="100"
-                  cy="36"
-                  r="16"
-                  fill="none"
-                  stroke="#38bdf8"
-                  strokeDasharray="3 2"
-                />
-                <path
-                  d="M 94 36 L 106 36 M 100 30 L 100 42"
-                  stroke="#38bdf8"
-                  strokeWidth="1.2"
-                />
+                <circle cx="100" cy="36" r="16" fill="none" stroke="#38bdf8" strokeDasharray="3 2" />
+                <path d="M 94 36 L 106 36 M 100 30 L 100 42" stroke="#38bdf8" strokeWidth="1.2" />
               </svg>
-              <span className="absolute top-3 right-3 rounded bg-red-700/90 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
-                FLIR ACTIVE
+              <span className="absolute top-3 right-3 rounded bg-rose-600 px-1.5 py-0.5 font-mono text-[9px] font-bold text-white">
+                FLIR LIVE
               </span>
             </div>
-            <div className="flex items-center justify-between bg-slate-900 px-2.5 py-1 font-mono text-[10px] text-cyan-200">
-              <span>ALT: 120m</span>
+            <div className="flex items-center justify-between bg-slate-50 px-2.5 py-1.5 font-mono text-[10px] font-medium text-slate-700">
+              <span>ALT 120m</span>
               <span>HD 4K</span>
-              <span>BAT: 82%</span>
+              <span>BAT 82%</span>
             </div>
           </div>
         ) : (
@@ -1151,54 +1022,54 @@ export function DispatchHazardMap({
               type="button"
               aria-label="Reopen Drone-01 live recon feed"
               onClick={onToggleDroneRecon}
-              className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-lg border border-purple-400/70 bg-slate-950/90 px-2.5 py-1.5 text-[11px] font-bold text-purple-100 shadow-lg hover:bg-purple-950"
+              className="absolute top-3 right-3 z-10 inline-flex items-center gap-1.5 rounded-xl border border-violet-200 bg-white/95 px-3 py-1.5 text-xs font-semibold text-violet-800 shadow-md backdrop-blur-md hover:bg-violet-50"
             >
-              <Radio className="h-3.5 w-3.5 text-purple-300" aria-hidden="true" />
+              <Radio className="h-3.5 w-3.5 text-violet-600" aria-hidden="true" />
               Reopen Drone-01 Feed
             </button>
           )
         )}
 
-        {/* Bottom-Left Floating Legend Bar (z-10) */}
+        {/* Bottom-Left Floating Legend */}
         <ul
           aria-label="Map symbol legend"
-          className="absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-5rem)] flex-wrap items-center gap-3 rounded-lg border border-slate-700 bg-slate-950/90 px-3 py-1.5 text-[11px] text-slate-100 shadow-lg backdrop-blur"
+          className="absolute bottom-3 left-3 z-10 flex max-w-[calc(100%-5rem)] flex-wrap items-center gap-3 rounded-xl border border-slate-200 bg-white/95 px-3 py-1.5 text-[11px] font-medium text-slate-700 shadow-md backdrop-blur-md"
         >
           <li className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-emerald-400" aria-hidden="true" />
+            <span className="h-2.5 w-2.5 rounded-full bg-emerald-600" aria-hidden="true" />
             Supplier Hub
           </li>
           <li className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-blue-500" aria-hidden="true" />
-            En-Route Vehicle
+            <span className="h-2.5 w-2.5 rounded-full bg-blue-600" aria-hidden="true" />
+            Vehicle
           </li>
           <li className="inline-flex items-center gap-1.5">
-            <span className="h-2.5 w-2.5 rounded-full bg-red-500" aria-hidden="true" />
-            Flood Polygon
+            <span className="h-2.5 w-2.5 rounded-full bg-rose-600" aria-hidden="true" />
+            Flood Zone
           </li>
           <li className="inline-flex items-center gap-1.5">
-            <span className="h-0.5 w-4 bg-cyan-400" aria-hidden="true" />
+            <span className="h-0.5 w-4 bg-sky-600" aria-hidden="true" />
             Safe Detour
           </li>
           {droneReconActive && (
-            <li className="inline-flex items-center gap-1.5 text-purple-200">
-              <span className="h-0.5 w-4 border-b-2 border-dashed border-purple-400" aria-hidden="true" />
-              Drone Corridor
+            <li className="inline-flex items-center gap-1.5 text-violet-800">
+              <span className="h-0.5 w-4 border-b-2 border-dashed border-violet-600" aria-hidden="true" />
+              Drone Path
             </li>
           )}
         </ul>
 
-        {/* Bottom-Right Floating Compass / Zoom / Reset Controls (z-10) */}
+        {/* Bottom-Right Floating Zoom / Reset Controls */}
         <div
           role="group"
           aria-label="Map zoom and orientation controls"
-          className="absolute right-3 bottom-3 z-10 flex flex-col gap-1 rounded-lg border border-slate-700 bg-slate-950/95 p-1 shadow-xl"
+          className="absolute right-3 bottom-3 z-10 flex flex-col gap-1 rounded-xl border border-slate-200 bg-white/95 p-1 shadow-md backdrop-blur-md"
         >
           <button
             type="button"
             aria-label="Reset compass orientation and center map"
             onClick={handleResetMapView}
-            className="rounded p-1.5 text-slate-200 hover:bg-slate-800"
+            className="rounded-lg p-1.5 text-slate-700 hover:bg-slate-100"
           >
             <Compass className="mx-auto h-4 w-4" aria-hidden="true" />
           </button>
@@ -1206,7 +1077,7 @@ export function DispatchHazardMap({
             type="button"
             aria-label="Zoom in map"
             onClick={handleZoomIn}
-            className="rounded p-1.5 text-slate-200 hover:bg-slate-800"
+            className="rounded-lg p-1.5 text-slate-700 hover:bg-slate-100"
           >
             <Plus className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -1214,7 +1085,7 @@ export function DispatchHazardMap({
             type="button"
             aria-label="Zoom out map"
             onClick={handleZoomOut}
-            className="rounded p-1.5 text-slate-200 hover:bg-slate-800"
+            className="rounded-lg p-1.5 text-slate-700 hover:bg-slate-100"
           >
             <Minus className="h-4 w-4" aria-hidden="true" />
           </button>
@@ -1222,426 +1093,44 @@ export function DispatchHazardMap({
             type="button"
             aria-label="Reset map zoom and coordinates"
             onClick={handleResetMapView}
-            className="rounded p-1.5 text-slate-200 hover:bg-slate-800"
+            className="rounded-lg p-1.5 text-slate-700 hover:bg-slate-100"
           >
             <RotateCcw className="h-4 w-4" aria-hidden="true" />
           </button>
         </div>
 
-        {/* Live Full-Bleed Dark-Mode Google Map OR Tactical Vector Fallback */}
+        {/* Live Daylight Google Map OR Light Cartographic Fallback */}
         {usingGoogleMapsLive ? (
           <div
             ref={mapContainerRef}
             role="region"
-            className="h-[500px] min-h-[470px] w-full bg-[#050912]"
-            aria-label="Google Maps dark-mode live hazard and dispatch canvas"
+            className="h-[500px] min-h-[470px] w-full bg-slate-100"
+            aria-label="Google Maps daylight live hazard and dispatch canvas"
           />
         ) : (
-          <svg
-            role="img"
-            aria-label="Satellite tactical disaster logistics map displaying red flood inundation polygons, roadblocks, green supplier hubs, blue fleet vehicles, and cyan detour corridors"
+          <DispatchMapSvgFallback
             viewBox={viewBox}
-            className="h-[500px] min-h-[470px] w-full select-none"
-          >
-            <defs>
-              <pattern
-                id="sector-grid"
-                width="44"
-                height="44"
-                patternUnits="userSpaceOnUse"
-              >
-                <path
-                  d="M 44 0 L 0 0 0 44"
-                  fill="none"
-                  stroke="#1c2a3a"
-                  strokeWidth="0.7"
-                />
-              </pattern>
-              <marker
-                id="detour-arrow"
-                viewBox="0 0 10 10"
-                refX="7"
-                refY="5"
-                markerWidth="5"
-                markerHeight="5"
-                orient="auto-start-reverse"
-              >
-                <path d="M 0 1 L 10 5 L 0 9 z" fill="#22d3ee" />
-              </marker>
-            </defs>
-
-            <rect width={SVG_WIDTH} height={SVG_HEIGHT} fill={mapSurfacePalette.bg} />
-            <rect width={SVG_WIDTH} height={SVG_HEIGHT} fill="url(#sector-grid)" />
-
-            <g fill={mapSurfacePalette.block} opacity="0.82">
-              <rect x="45" y="55" width="130" height="82" rx="6" />
-              <rect x="200" y="48" width="150" height="70" rx="6" />
-              <rect x="405" y="65" width="160" height="90" rx="6" />
-              <rect x="595" y="85" width="130" height="100" rx="6" />
-              <rect x="65" y="295" width="145" height="95" rx="6" />
-              <rect x="520" y="305" width="175" height="95" rx="6" />
-            </g>
-
-            <path
-              d="M 10 215 Q 160 165 280 235 T 510 225 T 770 285"
-              fill="none"
-              stroke={mapSurfacePalette.river}
-              strokeWidth="26"
-              strokeLinecap="round"
-            />
-            <path
-              d="M 10 215 Q 160 165 280 235 T 510 225 T 770 285"
-              fill="none"
-              stroke="#24537a"
-              strokeWidth="2"
-              strokeDasharray="8 6"
-            />
-
-            <g stroke={mapSurfacePalette.road} strokeWidth="2.5">
-              <line x1="20" y1="120" x2="760" y2="140" />
-              <line x1="40" y1="360" x2="740" y2="330" />
-              <line x1="220" y1="20" x2="255" y2="480" />
-              <line x1="510" y1="20" x2="480" y2="480" />
-            </g>
-            {liveTraffic && (
-              <g stroke="#10b981" strokeOpacity="0.45" strokeWidth="2">
-                <line x1="20" y1="120" x2="290" y2="127" />
-                <line x1="510" y1="133" x2="760" y2="140" />
-                <line x1="40" y1="360" x2="310" y2="348" />
-              </g>
-            )}
-
-            {showHazards &&
-              weatherFeeds.map((feed) => {
-                const pts = buildPoints(feed.polygon);
-                const first = feed.polygon[0];
-                const labelPos = first ? projectCoord(first) : { x: 140, y: 140 };
-                const isCritical = feed.severity === "CRITICAL";
-                return (
-                  <g key={feed.id}>
-                    <polygon
-                      points={pts}
-                      fill={
-                        isCritical
-                          ? "rgba(239, 68, 68, 0.3)"
-                          : "rgba(245, 158, 11, 0.24)"
-                      }
-                      stroke={isCritical ? "#ef4444" : "#f59e0b"}
-                      strokeWidth="2.2"
-                      strokeDasharray={
-                        feed.confidenceScore < 0.75 ? "6 4" : undefined
-                      }
-                    />
-                    <rect
-                      x={labelPos.x + 4}
-                      y={labelPos.y - 20}
-                      width={Math.min(205, feed.title.length * 6.5 + 14)}
-                      height="17"
-                      rx="4"
-                      fill="rgba(69, 10, 10, 0.9)"
-                      stroke="#f87171"
-                      strokeWidth="0.8"
-                    />
-                    <text
-                      x={labelPos.x + 10}
-                      y={labelPos.y - 8}
-                      fill="#fecaca"
-                      fontSize="9.5"
-                      fontWeight="bold"
-                    >
-                      {feed.title.slice(0, 30)}
-                    </text>
-                  </g>
-                );
-              })}
-
-            {showHazards &&
-              roadClosures.map((closure) => {
-                const pt = projectCoord(closure.coordinates);
-                return (
-                  <g key={closure.id} transform={`translate(${pt.x}, ${pt.y})`}>
-                    <polygon
-                      points="0,-11 10,8 -10,8"
-                      fill="#b91c1c"
-                      stroke="#fef2f2"
-                      strokeWidth="1.6"
-                    />
-                    <text
-                      x="0"
-                      y="5"
-                      textAnchor="middle"
-                      fill="#ffffff"
-                      fontSize="9.5"
-                      fontWeight="bold"
-                    >
-                      !
-                    </text>
-                    <rect
-                      x="13"
-                      y="-9"
-                      width="118"
-                      height="17"
-                      rx="3"
-                      fill="rgba(15, 23, 42, 0.9)"
-                      stroke="#ef4444"
-                      strokeWidth="0.8"
-                    />
-                    <text x="17" y="3" fill="#fecaca" fontSize="9" fontWeight="bold">
-                      {closure.name.slice(0, 20)}
-                    </text>
-                  </g>
-                );
-              })}
-
-            {droneReconActive && (
-              <g>
-                <polyline
-                  points={buildPoints(DRONE_CORRIDOR_PATH)}
-                  fill="none"
-                  stroke="#a855f7"
-                  strokeWidth="2.2"
-                  strokeDasharray="6 4"
-                />
-                {(() => {
-                  const dp = projectCoord(DRONE_RECON_POSITION);
-                  return (
-                    <g transform={`translate(${dp.x}, ${dp.y})`}>
-                      <polygon
-                        points="0,0 42,48 -38,56"
-                        fill="rgba(168, 85, 247, 0.24)"
-                        stroke="#d8b4fe"
-                        strokeWidth="1"
-                      />
-                      <circle
-                        r="9"
-                        fill="#7e22ce"
-                        stroke="#f3e8ff"
-                        strokeWidth="2"
-                      />
-                      <text
-                        y="3"
-                        textAnchor="middle"
-                        fill="#ffffff"
-                        fontSize="8.5"
-                        fontWeight="bold"
-                      >
-                        D1
-                      </text>
-                      <rect
-                        x="12"
-                        y="-10"
-                        width="110"
-                        height="18"
-                        rx="4"
-                        fill="rgba(15, 23, 42, 0.92)"
-                        stroke="#a855f7"
-                        strokeWidth="0.8"
-                      />
-                      <text
-                        x="18"
-                        y="2"
-                        fill="#e9d5ff"
-                        fontSize="9"
-                        fontWeight="bold"
-                      >
-                        DRONE-01 RECON
-                      </text>
-                    </g>
-                  );
-                })()}
-              </g>
-            )}
-
-            {showRoutes &&
-              requests.map((req) => {
-                const isSelected = req.id === selectedRequestId;
-                const direct = req.routeWaypoints;
-                const detour = req.detourWaypoints;
-                const dest = projectCoord(req.destination);
-                const matchesSearch =
-                  searchLower &&
-                  `${req.id} ${req.title} ${req.recipientName}`
-                    .toLowerCase()
-                    .includes(searchLower);
-                const hasDetour =
-                  detour &&
-                  detour.length >= 2 &&
-                  req.avoidedHazards &&
-                  req.avoidedHazards.length > 0;
-
-                return (
-                  <g key={`route-${req.id}`}>
-                    {hasDetour && direct && direct.length >= 2 && (
-                      <polyline
-                        points={buildPoints(direct)}
-                        fill="none"
-                        stroke="#f87171"
-                        strokeOpacity="0.6"
-                        strokeWidth="1.8"
-                        strokeDasharray="5 5"
-                      />
-                    )}
-                    {detour && detour.length >= 2 && (
-                      <>
-                        <polyline
-                          points={buildPoints(detour)}
-                          fill="none"
-                          stroke="#0ea5e9"
-                          strokeOpacity="0.28"
-                          strokeWidth={isSelected || matchesSearch ? 9 : 6}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                        />
-                        <polyline
-                          points={buildPoints(detour)}
-                          fill="none"
-                          stroke={
-                            isSelected || matchesSearch ? "#38bdf8" : "#22d3ee"
-                          }
-                          strokeOpacity={isSelected || matchesSearch ? 1 : 0.85}
-                          strokeWidth={isSelected || matchesSearch ? 3.5 : 2.5}
-                          strokeLinecap="round"
-                          strokeLinejoin="round"
-                          markerEnd="url(#detour-arrow)"
-                        />
-                      </>
-                    )}
-                    <circle
-                      cx={dest.x}
-                      cy={dest.y}
-                      r={isSelected || matchesSearch ? 7.5 : 5.5}
-                      fill={req.priorityRank === 1 ? "#ef4444" : "#a855f7"}
-                      stroke="#ffffff"
-                      strokeWidth="1.8"
-                    />
-                    <text
-                      x={dest.x + 10}
-                      y={dest.y + 4}
-                      fill="#f8fafc"
-                      fontSize="10"
-                      fontWeight={isSelected ? "bold" : "600"}
-                    >
-                      {req.id}: {req.recipientName.slice(0, 18)}
-                    </text>
-                  </g>
-                );
-              })}
-
-            {showSuppliers &&
-              suppliers.map((sup) => {
-                const pt = projectCoord(sup.coordinates);
-                const matchesSearch =
-                  searchLower &&
-                  `${sup.id} ${sup.name}`.toLowerCase().includes(searchLower);
-                return (
-                  <g key={sup.id} transform={`translate(${pt.x}, ${pt.y})`}>
-                    <circle
-                      r={matchesSearch ? 15 : 12}
-                      fill="rgba(16, 185, 129, 0.28)"
-                    />
-                    <rect
-                      x="-9"
-                      y="-9"
-                      width="18"
-                      height="18"
-                      rx="5"
-                      fill="#10b981"
-                      stroke="#ecfdf5"
-                      strokeWidth="1.8"
-                    />
-                    <text
-                      x="0"
-                      y="3.5"
-                      textAnchor="middle"
-                      fill="#022c22"
-                      fontSize="9.5"
-                      fontWeight="bold"
-                    >
-                      H
-                    </text>
-                    <rect
-                      x="12"
-                      y="-8"
-                      width="72"
-                      height="15"
-                      rx="3"
-                      fill="rgba(2, 44, 34, 0.9)"
-                      stroke="#34d399"
-                      strokeWidth="0.7"
-                    />
-                    <text x="16" y="3" fill="#a7f3d0" fontSize="9" fontWeight="bold">
-                      {sup.id}
-                    </text>
-                  </g>
-                );
-              })}
-
-            {showVehicles &&
-              vehicles.map((veh) => {
-                const pt = projectCoord(veh.coordinates);
-                const isLowConf = veh.confidenceScore < 0.75;
-                return (
-                  <g key={veh.id} transform={`translate(${pt.x}, ${pt.y})`}>
-                    <circle
-                      r="9"
-                      fill={isLowConf ? "#d97706" : "#2563eb"}
-                      stroke="#eff6ff"
-                      strokeWidth="1.8"
-                    />
-                    <text
-                      x="0"
-                      y="3"
-                      textAnchor="middle"
-                      fill="#ffffff"
-                      fontSize="8.5"
-                      fontWeight="bold"
-                    >
-                      T
-                    </text>
-                    <rect
-                      x="11"
-                      y="-14"
-                      width={Math.min(115, veh.callsign.length * 5.8 + 10)}
-                      height="14"
-                      rx="3"
-                      fill="rgba(15, 23, 42, 0.9)"
-                      stroke={isLowConf ? "#fbbf24" : "#60a5fa"}
-                      strokeWidth="0.7"
-                    />
-                    <text
-                      x="15"
-                      y="-4"
-                      fill={isLowConf ? "#fde68a" : "#bfdbfe"}
-                      fontSize="8.5"
-                      fontWeight="bold"
-                    >
-                      {veh.callsign}
-                    </text>
-                  </g>
-                );
-              })}
-
-            {customPinCoord &&
-              (() => {
-                const cp = projectCoord(customPinCoord);
-                return (
-                  <g transform={`translate(${cp.x}, ${cp.y})`}>
-                    <circle
-                      r="11"
-                      fill="rgba(34, 211, 238, 0.25)"
-                      stroke="#22d3ee"
-                      strokeWidth="2"
-                    />
-                    <circle r="4" fill="#22d3ee" />
-                  </g>
-                );
-              })()}
-          </svg>
+            mapMode={mapMode}
+            liveTraffic={liveTraffic}
+            showHazards={showHazards}
+            showSuppliers={showSuppliers}
+            showVehicles={showVehicles}
+            showRoutes={showRoutes}
+            droneReconActive={droneReconActive}
+            weatherFeeds={weatherFeeds}
+            roadClosures={roadClosures}
+            suppliers={suppliers}
+            vehicles={vehicles}
+            requests={requests}
+            selectedRequestId={selectedRequestId}
+            searchLower={searchLower}
+            customPinCoord={customPinCoord}
+          />
         )}
       </div>
 
-      {/* Quick node inspector & coordinates table toggle */}
-      <div className="mt-2.5 flex flex-wrap items-center justify-between gap-2">
+      {/* Quick Node Focus Chips & Sector Coordinates Table */}
+      <div className="mt-3 flex flex-wrap items-center justify-between gap-2">
         <div className="flex flex-wrap gap-1.5">
           {weatherFeeds.map((feed) => (
             <button
@@ -1652,18 +1141,15 @@ export function DispatchHazardMap({
                 if (usingGoogleMapsLive && mapInstanceRef.current) {
                   mapInstanceRef.current.panTo(center);
                 }
-                const freshness = evaluateFreshness(
-                  feed.timestamp,
-                  feed.confidenceScore,
-                );
+                const freshness = evaluateFreshness(feed.timestamp, feed.confidenceScore);
                 setSelectedEntity({
                   kind: "HAZARD",
                   title: feed.title,
-                  subtitle: `${feed.hazardType.toUpperCase()} • ${feed.severity} • Confidence ${Math.round(feed.confidenceScore * 100)}%`,
+                  subtitle: `${feed.hazardType.toUpperCase()} · ${feed.severity} · Confidence ${Math.round(feed.confidenceScore * 100)}%`,
                   details: `Freshness: ${freshness.status} | Source: ${feed.source}`,
                 });
               }}
-              className="inline-flex items-center gap-1 rounded border border-red-500/50 bg-red-950/60 px-2 py-0.5 text-[11px] font-semibold text-red-100 hover:bg-red-900/70"
+              className="inline-flex items-center gap-1 rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-800 hover:bg-rose-100"
             >
               <AlertOctagon className="h-3 w-3" aria-hidden="true" />
               {feed.id}
@@ -1680,11 +1166,11 @@ export function DispatchHazardMap({
                 setSelectedEntity({
                   kind: "SUPPLIER",
                   title: sup.name,
-                  subtitle: `${sup.region} • ${sup.exactCoordinatesDisplay}`,
+                  subtitle: `${sup.region} · ${sup.exactCoordinatesDisplay}`,
                   details: `Manager: ${sup.managerName} | Contact: ${sup.contactPhone}`,
                 });
               }}
-              className="inline-flex items-center gap-1 rounded border border-emerald-500/50 bg-emerald-950/60 px-2 py-0.5 text-[11px] font-semibold text-emerald-100 hover:bg-emerald-900/70"
+              className="inline-flex items-center gap-1 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-semibold text-emerald-800 hover:bg-emerald-100"
             >
               <Warehouse className="h-3 w-3" aria-hidden="true" />
               {sup.id}
@@ -1706,7 +1192,7 @@ export function DispatchHazardMap({
                   details: `Avoided Hazards: ${req.avoidedHazards?.join(", ") || "None"} | ETA: ${req.etaMinutes ?? "--"}m`,
                 });
               }}
-              className="inline-flex items-center gap-1 rounded border border-cyan-500/50 bg-cyan-950/60 px-2 py-0.5 text-[11px] font-semibold text-cyan-100 hover:bg-cyan-900/70"
+              className="inline-flex items-center gap-1 rounded-lg border border-sky-200 bg-sky-50 px-2.5 py-1 text-xs font-semibold text-sky-800 hover:bg-sky-100"
             >
               <Navigation className="h-3 w-3" aria-hidden="true" />
               {req.id}
@@ -1718,7 +1204,7 @@ export function DispatchHazardMap({
           type="button"
           aria-expanded={showCoordsTable}
           onClick={() => setShowCoordsTable((v) => !v)}
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-600 bg-slate-800 px-2.5 py-1 text-[11px] font-semibold text-slate-100 hover:bg-slate-700"
+          className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 bg-white px-3 py-1 text-xs font-semibold text-slate-700 hover:bg-slate-50"
         >
           <Layers className="h-3.5 w-3.5" aria-hidden="true" />
           {showCoordsTable ? "Hide Sector Table" : "Inspect Sector Table"}
@@ -1728,22 +1214,22 @@ export function DispatchHazardMap({
       {selectedEntity && (
         <div
           role="status"
-          className="mt-2 rounded-lg border border-cyan-500/40 bg-slate-950/90 p-2.5 text-xs"
+          className="mt-3 rounded-xl border border-sky-200 bg-sky-50/70 p-3 text-xs"
         >
           <div className="flex items-center justify-between gap-2">
-            <span className="font-bold text-cyan-300">
+            <span className="font-bold text-sky-900">
               [{selectedEntity.kind}] {selectedEntity.title}
             </span>
             <button
               type="button"
               onClick={() => setSelectedEntity(null)}
-              className="text-slate-300 underline hover:text-white"
+              className="font-semibold text-slate-600 underline hover:text-slate-900"
             >
               Dismiss
             </button>
           </div>
-          <p className="mt-0.5 text-slate-200">{selectedEntity.subtitle}</p>
-          <p className="mt-0.5 text-slate-300">{selectedEntity.details}</p>
+          <p className="mt-0.5 text-slate-700">{selectedEntity.subtitle}</p>
+          <p className="mt-0.5 text-slate-600">{selectedEntity.details}</p>
         </div>
       )}
 
@@ -1752,24 +1238,24 @@ export function DispatchHazardMap({
           tabIndex={0}
           role="region"
           aria-label="Accessible sector telemetry coordinates"
-          className="mt-2.5 max-h-44 overflow-auto rounded-lg border border-slate-700 bg-slate-950"
+          className="mt-3 max-h-44 overflow-auto rounded-xl border border-slate-200 bg-white"
         >
-          <table className="w-full text-left text-xs text-slate-200">
+          <table className="w-full text-left text-xs text-slate-700">
             <caption className="sr-only">
               Active Fleet and Regional Warehouse Coordinates
             </caption>
-            <thead className="bg-slate-800 text-slate-100">
+            <thead className="bg-slate-50 text-slate-700">
               <tr>
-                <th scope="col" className="px-3 py-2">Unit / Hub</th>
-                <th scope="col" className="px-3 py-2">Type</th>
-                <th scope="col" className="px-3 py-2">Coordinates</th>
-                <th scope="col" className="px-3 py-2">Status / Precision</th>
+                <th scope="col" className="px-3 py-2 font-semibold">Unit / Hub</th>
+                <th scope="col" className="px-3 py-2 font-semibold">Type</th>
+                <th scope="col" className="px-3 py-2 font-semibold">Coordinates</th>
+                <th scope="col" className="px-3 py-2 font-semibold">Status</th>
               </tr>
             </thead>
-            <tbody className="divide-y divide-slate-800">
+            <tbody className="divide-y divide-slate-100">
               {suppliers.map((s) => (
                 <tr key={s.id}>
-                  <th scope="row" className="px-3 py-1.5 font-medium text-emerald-300">
+                  <th scope="row" className="px-3 py-1.5 font-semibold text-emerald-700">
                     {s.name}
                   </th>
                   <td className="px-3 py-1.5">Supplier Hub</td>
@@ -1779,7 +1265,7 @@ export function DispatchHazardMap({
               ))}
               {vehicles.map((v) => (
                 <tr key={v.id}>
-                  <th scope="row" className="px-3 py-1.5 font-medium text-sky-300">
+                  <th scope="row" className="px-3 py-1.5 font-semibold text-sky-700">
                     <span className="inline-flex items-center gap-1">
                       <Truck className="h-3 w-3" aria-hidden="true" />
                       {v.callsign}

@@ -372,21 +372,22 @@ export interface SwarmKpis {
 }
 
 /** Complete Swarm World State */
-export interface SwarmState {
-  crisisBanner: string;
-  weatherFeeds: WeatherHazardFeed[];
-  suppliers: SupplierWarehouse[];
-  vehicles: VehicleTelemetry[];
-  requests: ReliefRequest[];
-  approvals: ApprovalItem[];
-  agentStatuses: AgentStatusCard[];
-  agentMessages: AgentMessage[];
-  auditLog: AuditLogEntry[];
-  processedIdempotencyKeys: string[];
-  hazardsAvoidedCount: number;
-  lastUpdatedAt: string;
-  geminiActive: boolean;
-}
+export const SwarmStateSchema = z.object({
+  crisisBanner: z.string(),
+  weatherFeeds: z.array(WeatherHazardFeedSchema),
+  suppliers: z.array(SupplierWarehouseSchema),
+  vehicles: z.array(VehicleTelemetrySchema),
+  requests: z.array(ReliefRequestSchema),
+  approvals: z.array(ApprovalItemSchema),
+  agentStatuses: z.array(AgentStatusCardSchema),
+  agentMessages: z.array(AgentMessageSchema),
+  auditLog: z.array(AuditLogEntrySchema),
+  processedIdempotencyKeys: z.array(z.string()),
+  hazardsAvoidedCount: z.number().int().min(0),
+  lastUpdatedAt: z.string().datetime(),
+  geminiActive: z.boolean(),
+});
+export type SwarmState = z.infer<typeof SwarmStateSchema>;
 
 /** Standard unit weights & volumes per supply category */
 export const SUPPLY_UNIT_SPECS: Record<

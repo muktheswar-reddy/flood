@@ -36,7 +36,7 @@ export function ReliefRequestModal({
   serverError,
   onClose,
   onSubmit,
-}: ReliefRequestModalProps) {
+}: ReliefRequestModalProps): React.ReactElement | null {
   const dialogRef = useRef<HTMLDialogElement | null>(null);
   const titleId = useId();
   const titleInputId = useId();
@@ -56,16 +56,14 @@ export function ReliefRequestModal({
   const [recipientCategory, setRecipientCategory] =
     useState<RecipientCategory>("HOSPITAL");
   const [urgency, setUrgency] = useState<RequestUrgency>("CRITICAL");
-  const [supplyCategory, setSupplyCategory] =
-    useState<SupplyCategory>("water");
+  const [supplyCategory, setSupplyCategory] = useState<SupplyCategory>("water");
   const [quantity, setQuantity] = useState("45");
   const [lat, setLat] = useState("29.69");
   const [lng, setLng] = useState("-95.21");
   const [destinationLabel, setDestinationLabel] = useState(
     "Galveston Bay Trauma Ward",
   );
-  const [disasterContext, setDisasterContext] =
-    useState<DisasterType>("flood");
+  const [disasterContext, setDisasterContext] = useState<DisasterType>("flood");
   const [idempotencyKey, setIdempotencyKey] = useState("req-galveston-hosp-101");
   const [touched, setTouched] = useState<Record<string, boolean>>({});
   const [submittedOnce, setSubmittedOnce] = useState(false);
@@ -119,7 +117,7 @@ export function ReliefRequestModal({
     return errors[field];
   }
 
-  async function handleSubmit(e: React.FormEvent<HTMLFormElement>) {
+  async function handleSubmit(e: React.FormEvent<HTMLFormElement>): Promise<void> {
     e.preventDefault();
     setSubmittedOnce(true);
 
@@ -147,7 +145,7 @@ export function ReliefRequestModal({
     });
   }
 
-  function applyDuplicatePreset() {
+  function applyDuplicatePreset(): void {
     setTitle("Duplicate Trauma Order Probe");
     setRecipientName("Memorial Trauma Center");
     setRecipientCategory("HOSPITAL");
@@ -156,7 +154,7 @@ export function ReliefRequestModal({
     setIdempotencyKey("seed-hosp-memorial-001");
   }
 
-  function applyImpossiblePreset() {
+  function applyImpossiblePreset(): void {
     setTitle("Impossible Cargo Overload Probe");
     setRecipientName("South Sector Staging Depot");
     setRecipientCategory("REGIONAL_DEPOT");
@@ -183,41 +181,48 @@ export function ReliefRequestModal({
           onClose();
         }
       }}
-      className="m-auto w-full max-w-2xl rounded-2xl border border-slate-600 bg-slate-900 p-0 text-slate-50 shadow-2xl"
+      className="m-auto w-full max-w-2xl rounded-2xl border border-slate-200 bg-white p-0 text-slate-900 shadow-2xl"
     >
-      <div className="flex items-center justify-between border-b border-slate-700 px-6 py-4">
-        <div className="flex items-center gap-2.5">
-          <PackagePlus className="h-5 w-5 text-cyan-300" aria-hidden="true" />
-          <h1 id={titleId} className="text-lg font-bold text-slate-50">
-            Submit Emergency Relief Request
-          </h1>
+      <div className="flex items-center justify-between border-b border-slate-200 px-6 py-4">
+        <div className="flex items-center gap-3">
+          <div className="flex h-9 w-9 items-center justify-center rounded-xl border border-sky-200 bg-sky-50 text-sky-700">
+            <PackagePlus className="h-5 w-5" aria-hidden="true" />
+          </div>
+          <div>
+            <h1 id={titleId} className="text-base font-bold text-slate-900">
+              Submit Emergency Relief Request
+            </h1>
+            <p className="text-xs text-slate-500">
+              Evaluated in real time by all 6 logistics &amp; safety agents
+            </p>
+          </div>
         </div>
         <button
           type="button"
           aria-label="Close relief request dialog"
           onClick={onClose}
-          className="rounded-lg p-2 text-slate-300 hover:bg-slate-800 hover:text-white"
+          className="rounded-lg p-2 text-slate-400 hover:bg-slate-100 hover:text-slate-700"
         >
           <X className="h-5 w-5" aria-hidden="true" />
         </button>
       </div>
 
       <form onSubmit={handleSubmit} noValidate className="space-y-4 p-6">
-        <div className="flex flex-wrap gap-2 rounded-lg border border-slate-700 bg-slate-950/80 p-3">
-          <span className="text-xs font-semibold text-slate-300 self-center">
-            Guardrail Test Presets:
+        <div className="flex flex-wrap items-center gap-2 rounded-xl border border-slate-200 bg-slate-50 p-3">
+          <span className="text-xs font-semibold text-slate-600">
+            Guardrail Presets:
           </span>
           <button
             type="button"
             onClick={applyDuplicatePreset}
-            className="rounded-md border border-amber-500/50 bg-amber-950 px-2.5 py-1 text-xs font-semibold text-amber-100 hover:bg-amber-900"
+            className="rounded-lg border border-amber-200 bg-amber-50 px-2.5 py-1 text-xs font-semibold text-amber-900 hover:bg-amber-100"
           >
             Load Duplicate Key Test
           </button>
           <button
             type="button"
             onClick={applyImpossiblePreset}
-            className="rounded-md border border-red-500/50 bg-red-950 px-2.5 py-1 text-xs font-semibold text-red-100 hover:bg-red-900"
+            className="rounded-lg border border-rose-200 bg-rose-50 px-2.5 py-1 text-xs font-semibold text-rose-800 hover:bg-rose-100"
           >
             Load Impossible Overload Test
           </button>
@@ -226,19 +231,16 @@ export function ReliefRequestModal({
         {serverError && (
           <div
             role="alert"
-            className="flex items-start gap-2 rounded-lg border border-red-500 bg-red-950/90 p-3 text-sm text-red-100"
+            className="flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-3 text-sm text-rose-800"
           >
-            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-red-300" aria-hidden="true" />
+            <AlertCircle className="mt-0.5 h-4 w-4 shrink-0 text-rose-600" aria-hidden="true" />
             <span>{serverError}</span>
           </div>
         )}
 
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
           <div>
-            <label
-              htmlFor={titleInputId}
-              className="block text-xs font-semibold text-slate-200"
-            >
+            <label htmlFor={titleInputId} className="block text-xs font-semibold text-slate-700">
               Mission Title <span aria-hidden="true">*</span>
             </label>
             <input
@@ -252,20 +254,17 @@ export function ReliefRequestModal({
               onBlur={() => setTouched((t) => ({ ...t, title: true }))}
               aria-invalid={Boolean(showError("title"))}
               aria-describedby={showError("title") ? `${titleInputId}-err` : undefined}
-              className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-slate-50"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
             />
             {showError("title") && (
-              <p id={`${titleInputId}-err`} className="mt-1 text-xs text-red-300">
+              <p id={`${titleInputId}-err`} className="mt-1 text-xs text-rose-700">
                 {showError("title")}
               </p>
             )}
           </div>
 
           <div>
-            <label
-              htmlFor={recipientInputId}
-              className="block text-xs font-semibold text-slate-200"
-            >
+            <label htmlFor={recipientInputId} className="block text-xs font-semibold text-slate-700">
               Recipient Facility / Team <span aria-hidden="true">*</span>
             </label>
             <input
@@ -280,21 +279,18 @@ export function ReliefRequestModal({
               aria-describedby={
                 showError("recipientName") ? `${recipientInputId}-err` : undefined
               }
-              className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-slate-50"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
             />
             {showError("recipientName") && (
-              <p id={`${recipientInputId}-err`} className="mt-1 text-xs text-red-300">
+              <p id={`${recipientInputId}-err`} className="mt-1 text-xs text-rose-700">
                 {showError("recipientName")}
               </p>
             )}
           </div>
 
           <div>
-            <label
-              htmlFor={categorySelectId}
-              className="block text-xs font-semibold text-slate-200"
-            >
-              Recipient Category (Priority Rank)
+            <label htmlFor={categorySelectId} className="block text-xs font-semibold text-slate-700">
+              Recipient Category
             </label>
             <select
               id={categorySelectId}
@@ -303,7 +299,7 @@ export function ReliefRequestModal({
               onChange={(e) =>
                 setRecipientCategory(e.target.value as RecipientCategory)
               }
-              className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-slate-50"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
             >
               <option value="HOSPITAL">Hospital (P1 Life-Critical)</option>
               <option value="RESCUE_TEAM">Rescue Team (P1 Life-Critical)</option>
@@ -316,10 +312,7 @@ export function ReliefRequestModal({
           </div>
 
           <div>
-            <label
-              htmlFor={urgencySelectId}
-              className="block text-xs font-semibold text-slate-200"
-            >
+            <label htmlFor={urgencySelectId} className="block text-xs font-semibold text-slate-700">
               Urgency Level
             </label>
             <select
@@ -327,7 +320,7 @@ export function ReliefRequestModal({
               name="urgency"
               value={urgency}
               onChange={(e) => setUrgency(e.target.value as RequestUrgency)}
-              className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-slate-50"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
             >
               <option value="CRITICAL">CRITICAL</option>
               <option value="HIGH">HIGH</option>
@@ -336,36 +329,26 @@ export function ReliefRequestModal({
           </div>
 
           <div>
-            <label
-              htmlFor={supplySelectId}
-              className="block text-xs font-semibold text-slate-200"
-            >
+            <label htmlFor={supplySelectId} className="block text-xs font-semibold text-slate-700">
               Essential Supply Item
             </label>
             <select
               id={supplySelectId}
               name="supplyCategory"
               value={supplyCategory}
-              onChange={(e) =>
-                setSupplyCategory(e.target.value as SupplyCategory)
-              }
-              className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-slate-50"
+              onChange={(e) => setSupplyCategory(e.target.value as SupplyCategory)}
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
             >
-              {(Object.keys(SUPPLY_UNIT_SPECS) as SupplyCategory[]).map(
-                (key) => (
-                  <option key={key} value={key}>
-                    {SUPPLY_UNIT_SPECS[key].label}
-                  </option>
-                ),
-              )}
+              {(Object.keys(SUPPLY_UNIT_SPECS) as SupplyCategory[]).map((key) => (
+                <option key={key} value={key}>
+                  {SUPPLY_UNIT_SPECS[key].label}
+                </option>
+              ))}
             </select>
           </div>
 
           <div>
-            <label
-              htmlFor={quantityInputId}
-              className="block text-xs font-semibold text-slate-200"
-            >
+            <label htmlFor={quantityInputId} className="block text-xs font-semibold text-slate-700">
               Quantity (Units) <span aria-hidden="true">*</span>
             </label>
             <input
@@ -381,21 +364,18 @@ export function ReliefRequestModal({
               aria-describedby={
                 showError("quantity") ? `${quantityInputId}-err` : undefined
               }
-              className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-slate-50"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
             />
             {showError("quantity") && (
-              <p id={`${quantityInputId}-err`} className="mt-1 text-xs text-red-300">
+              <p id={`${quantityInputId}-err`} className="mt-1 text-xs text-rose-700">
                 {showError("quantity")}
               </p>
             )}
           </div>
 
           <div>
-            <label
-              htmlFor={destLabelId}
-              className="block text-xs font-semibold text-slate-200"
-            >
-              Destination Sector Label
+            <label htmlFor={destLabelId} className="block text-xs font-semibold text-slate-700">
+              Destination Label
             </label>
             <input
               id={destLabelId}
@@ -408,25 +388,20 @@ export function ReliefRequestModal({
                 setTouched((t) => ({ ...t, destinationLabel: true }))
               }
               aria-invalid={Boolean(showError("destinationLabel"))}
-              className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-slate-50"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
             />
           </div>
 
           <div>
-            <label
-              htmlFor={disasterSelectId}
-              className="block text-xs font-semibold text-slate-200"
-            >
+            <label htmlFor={disasterSelectId} className="block text-xs font-semibold text-slate-700">
               Active Disaster Context
             </label>
             <select
               id={disasterSelectId}
               name="disasterContext"
               value={disasterContext}
-              onChange={(e) =>
-                setDisasterContext(e.target.value as DisasterType)
-              }
-              className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 text-sm text-slate-50"
+              onChange={(e) => setDisasterContext(e.target.value as DisasterType)}
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 text-sm text-slate-900"
             >
               <option value="flood">Flood Inundation</option>
               <option value="cyclone">Cyclone / Storm Surge</option>
@@ -437,10 +412,7 @@ export function ReliefRequestModal({
           </div>
 
           <div>
-            <label
-              htmlFor={latInputId}
-              className="block text-xs font-semibold text-slate-200"
-            >
+            <label htmlFor={latInputId} className="block text-xs font-semibold text-slate-700">
               Destination Latitude
             </label>
             <input
@@ -449,15 +421,12 @@ export function ReliefRequestModal({
               type="text"
               value={lat}
               onChange={(e) => setLat(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-50"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900"
             />
           </div>
 
           <div>
-            <label
-              htmlFor={lngInputId}
-              className="block text-xs font-semibold text-slate-200"
-            >
+            <label htmlFor={lngInputId} className="block text-xs font-semibold text-slate-700">
               Destination Longitude
             </label>
             <input
@@ -466,16 +435,13 @@ export function ReliefRequestModal({
               type="text"
               value={lng}
               onChange={(e) => setLng(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-50"
+              className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900"
             />
           </div>
         </div>
 
         <div>
-          <label
-            htmlFor={idempotencyInputId}
-            className="block text-xs font-semibold text-slate-200"
-          >
+          <label htmlFor={idempotencyInputId} className="block text-xs font-semibold text-slate-700">
             Idempotency Key (Duplicate Order Guard) <span aria-hidden="true">*</span>
           </label>
           <input
@@ -491,25 +457,25 @@ export function ReliefRequestModal({
             onBlur={() => setTouched((t) => ({ ...t, idempotencyKey: true }))}
             aria-invalid={Boolean(showError("idempotencyKey"))}
             aria-describedby={`${idempotencyInputId}-hint`}
-            className="mt-1 w-full rounded-lg border border-slate-600 bg-slate-950 px-3 py-2 font-mono text-sm text-slate-50"
+            className="mt-1 w-full rounded-xl border border-slate-300 bg-white px-3 py-2 font-mono text-sm text-slate-900"
           />
-          <p id={`${idempotencyInputId}-hint`} className="mt-1 text-xs text-slate-300">
-            Reusing an existing key triggers O(1) duplicate-order rejection.
+          <p id={`${idempotencyInputId}-hint`} className="mt-1 text-xs text-slate-500">
+            Reusing an existing key triggers duplicate-order rejection.
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-700 pt-4">
+        <div className="flex flex-wrap items-center justify-end gap-3 border-t border-slate-200 pt-4">
           <button
             type="button"
             onClick={onClose}
-            className="rounded-lg border border-slate-600 bg-slate-800 px-4 py-2 text-sm font-semibold text-slate-100 hover:bg-slate-700"
+            className="rounded-xl border border-slate-300 bg-white px-4 py-2 text-sm font-semibold text-slate-700 hover:bg-slate-50"
           >
             Cancel
           </button>
           <button
             type="submit"
             disabled={isSubmitting}
-            className="rounded-lg bg-cyan-400 px-4 py-2 text-sm font-bold text-slate-950 hover:bg-cyan-300 disabled:opacity-60"
+            className="rounded-xl bg-sky-600 px-4 py-2 text-sm font-semibold text-white shadow-xs hover:bg-sky-700 disabled:opacity-60"
           >
             {isSubmitting ? "Running 6-Agent Swarm..." : "Evaluate & Dispatch Order"}
           </button>

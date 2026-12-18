@@ -7,6 +7,10 @@ export interface LoadedGoogleMapsLibraries {
   coreLib: GoogleMapsCoreLibrary;
 }
 
+const MAPS_KEY_STORAGE_KEY = "ares.googleMapsApiKey";
+const MAPS_ID_STORAGE_KEY = "ares.googleMapsMapId";
+const MAPS_STORAGE_EVENT = "ares-maps-config-change";
+
 let loadedKey: string | null = null;
 let loadPromise: Promise<LoadedGoogleMapsLibraries> | null = null;
 
@@ -17,6 +21,79 @@ export function resolveGoogleMapsApiKey(runtimeKey?: string): string {
   const rt = runtimeKey?.trim();
   if (rt) return rt;
   return process.env.NEXT_PUBLIC_GOOGLE_MAPS_API_KEY?.trim() ?? "";
+}
+
+/**
+ * Resolves the active Google Maps Map ID from runtime configuration, env, or DEMO_MAP_ID.
+ */
+export function resolveGoogleMapsMapId(runtimeMapId?: string): string {
+  const rt = runtimeMapId?.trim();
+  if (rt) return rt;
+  return process.env.NEXT_PUBLIC_GOOGLE_MAPS_MAP_ID?.trim() || "DEMO_MAP_ID";
+}
+
+/**
+ * Reads a saved Google Maps preference from localStorage safely.
+ */
+export function getSavedGoogleMapsKey(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(MAPS_KEY_STORAGE_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Reads a saved Google Maps Map ID from localStorage safely.
+ */
+export function getSavedGoogleMapsMapId(): string {
+  if (typeof window === "undefined") return "";
+  try {
+    return window.localStorage.getItem(MAPS_ID_STORAGE_KEY)?.trim() ?? "";
+  } catch {
+    return "";
+  }
+}
+
+/**
+ * Subscribes to saved Google Maps config changes across storage & same-tab updates.
+ */
+export function subscribeGoogleMapsConfig(onStoreChange: () => void): () => void {
+  if (typeof window === "undefined") {
+    return () => {};
+  }
+  const handler = (): void => onStoreChange();
+  window.addEventListener("storage", handler);
+  window.addEventListener(MAPS_STORAGE_EVENT, handler);
+  return () => {
+    window.removeEventListener("storage", handler);
+    window.removeEventListener(MAPS_STORAGE_EVENT, handler);
+  };
+}
+
+/**
+ * Safely persists or clears runtime Google Maps settings in browser localStorage.
+ */
+export function saveGoogleMapsConfig(apiKey: string, mapId: string = ""): void {
+  if (typeof window === "undefined") return;
+  try {
+    const cleanKey = apiKey.trim();
+    const cleanMapId = mapId.trim();
+    if (cleanKey) {
+      window.localStorage.setItem(MAPS_KEY_STORAGE_KEY, cleanKey);
+    } else {
+      window.localStorage.removeItem(MAPS_KEY_STORAGE_KEY);
+    }
+    if (cleanMapId) {
+      window.localStorage.setItem(MAPS_ID_STORAGE_KEY, cleanMapId);
+    } else {
+      window.localStorage.removeItem(MAPS_ID_STORAGE_KEY);
+    }
+    window.dispatchEvent(new Event(MAPS_STORAGE_EVENT));
+  } catch {
+    // Ignore storage quota or restricted-mode exceptions
+  }
 }
 
 /**

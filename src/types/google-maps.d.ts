@@ -26,12 +26,20 @@ declare global {
     backgroundColor?: string;
   }
 
+  interface GoogleMapsStreetViewPanorama {
+    setVisible(visible: boolean): void;
+    getVisible(): boolean;
+    setPosition(latLng: GoogleMapsLatLngLiteral): void;
+    addListener(eventName: string, handler: () => void): void;
+  }
+
   interface GoogleMapsMap {
     setCenter(latLng: GoogleMapsLatLngLiteral): void;
     panTo(latLng: GoogleMapsLatLngLiteral): void;
     setZoom(zoom: number): void;
     getZoom(): number | undefined;
     setMapTypeId(mapTypeId: "roadmap" | "satellite" | "hybrid" | "terrain"): void;
+    getStreetView(): GoogleMapsStreetViewPanorama;
   }
 
   interface GoogleMapsTrafficLayer {

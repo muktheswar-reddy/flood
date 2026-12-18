@@ -4,6 +4,7 @@ import {
   resolveApprovalDecisionInSwarm,
 } from "@/agents/orchestrator";
 import { verifyAuditChain } from "@/lib/cryptoHash";
+import { resolveSwarmStateWithFallback } from "@/lib/stateFallback";
 import {
   canMutateForRole,
   checkRateLimit,
@@ -51,10 +52,19 @@ export async function POST(request: Request): Promise<NextResponse> {
 
   try {
     const actor = request.headers.get("x-user-actor")?.trim() || `${role}-Reviewer`;
+    const rawFallback =
+      typeof body === "object" && body !== null && "clientState" in body
+        ? (body as { clientState?: unknown }).clientState
+        : undefined;
+    const baseState = resolveSwarmStateWithFallback(
+      rawFallback,
+      parsed.data.approvalId,
+    );
     const result = await resolveApprovalDecisionInSwarm(
       parsed.data,
       actor,
       role,
+      baseState,
     );
 
     if (!result.ok) {
